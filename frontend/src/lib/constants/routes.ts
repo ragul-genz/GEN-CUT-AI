@@ -1,0 +1,38 @@
+export const ROUTES = {
+  marketing: {
+    home: "/",
+    features: "/features",
+    howItWorks: "/how-it-works",
+    pricing: "/pricing",
+    about: "/about",
+    contact: "/contact",
+    faq: "/faq",
+    privacy: "/privacy",
+    terms: "/terms",
+    refundPolicy: "/refund-policy",
+    brand: "/brand",
+  },
+  auth: {
+    login: "/login",
+    register: "/register",
+    forgotPassword: "/forgot-password",
+    resetPassword: "/reset-password",
+    verifyEmail: "/verify-email",
+    twoFactor: "/two-factor",
+    googleCallback: "/oauth/google/callback",
+  },
+  app: {
+    dashboard: "/app",
+    projects: "/app/projects",
+    editor: (projectId: string) => `/app/editor/${projectId}`,
+    assets: "/app/assets",
+    billing: "/app/billing",
+    settings: "/app/settings",
+  },
+  admin: {
+    overview: "/admin",
+    users: "/admin/users",
+    jobs: "/admin/jobs",
+    analytics: "/admin/analytics",
+  },
+} as const;
