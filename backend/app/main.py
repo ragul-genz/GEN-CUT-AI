@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import app.models  # noqa: F401
+from app.api.v1.endpoints import ai_edit_brain, ai_infra, render_engine, speech_captions, video_analysis
 from app.api.v1.router import api_router
 from app.core.config import settings
 from app.core.logging import configure_logging
@@ -60,6 +61,12 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
+    # Step 9A, 9B, 9C, 9D & 9E required endpoints mounted cleanly at /api/*
+    app.include_router(ai_infra.router, prefix="/api/ai", tags=["ai-infrastructure"])
+    app.include_router(ai_edit_brain.router, prefix="/api/ai/edit", tags=["ai-editing-brain"])
+    app.include_router(render_engine.router, prefix="/api/render", tags=["render-engine"])
+    app.include_router(video_analysis.router, prefix="/api/video", tags=["video-analysis"])
+    app.include_router(speech_captions.router, prefix="/api", tags=["speech-captions"])
     return app
 
 

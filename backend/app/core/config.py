@@ -16,7 +16,11 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     PROJECT_NAME: str = "GEN CUT AI API"
     API_V1_PREFIX: str = "/api/v1"
-    CORS_ORIGINS: list[str] = ["http://localhost:3000"]
+    CORS_ORIGINS: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:3100",
+    ]
 
     JWT_SECRET_KEY: str = "replace-with-32-byte-random-secret"
     JWT_ALGORITHM: str = "HS256"
@@ -39,6 +43,17 @@ class Settings(BaseSettings):
 
     FFMPEG_BINARY: str = "ffmpeg"
     FFPROBE_BINARY: str = "ffprobe"
+
+    AI_ANALYSIS_ENABLED: bool = False
+    AI_PROVIDER_NAME: str = "Not Configured"
+    OLLAMA_BASE_URL: str = "http://host.docker.internal:11434"
+    OLLAMA_MODEL: str = "qwen2.5:7b"
+    OLLAMA_VISION_MODEL: str = "qwen3-vl:4b"
+    OLLAMA_TIMEOUT_SECONDS: float = 120.0
+    OPENAI_API_KEY: str = ""
+    OPENAI_STT_MODEL: str = "whisper-1"
+    STT_PROVIDER: str = "auto"  # auto | openai | faster_whisper | none
+    WHISPER_MODEL_SIZE: str = "base"
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

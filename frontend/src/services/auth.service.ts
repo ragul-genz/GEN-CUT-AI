@@ -111,6 +111,13 @@ export const authService = {
       token,
     }),
 
+  confirmTwoFactor: (code: string, token: string) =>
+    apiClient.post<AuthMessageResponse>(
+      API_ENDPOINTS.auth.twoFactorConfirm,
+      { code },
+      { token }
+    ),
+
   verifyTwoFactor: async (
     code: string,
     challenge_token?: string | null

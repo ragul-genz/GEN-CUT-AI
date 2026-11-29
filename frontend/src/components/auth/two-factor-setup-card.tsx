@@ -7,6 +7,8 @@ import { OtpCodeInput } from "@/components/auth/otp-code-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useAuth } from "@/hooks/use-auth";
+import { authService } from "@/services/auth.service";
 
 const DEMO_SECRET = "GENCUTNEURALX2FA";
 const DEMO_BACKUP_CODES = [
@@ -25,8 +27,14 @@ interface TwoFactorSetupCardProps {
 }
 
 export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
-  const [enabled, setEnabled] = React.useState(false);
+  const { user, accessToken } = useAuth();
+  const isRealSession = Boolean(accessToken && accessToken !== "dev-mock-token");
+
+  const [enabled, setEnabled] = React.useState(Boolean(user?.twoFactorEnabled));
+  const [secret, setSecret] = React.useState(DEMO_SECRET);
+  const [recoveryCodes, setRecoveryCodes] = React.useState<string[]>(DEMO_BACKUP_CODES);
   const [code, setCode] = React.useState("");
+  const [submitting, setSubmitting] = React.useState(false);
   const [copiedKey, setCopiedKey] = React.useState(false);
   const [copiedCodes, setCopiedCodes] = React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState<{
@@ -34,9 +42,25 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
     message: string;
   } | null>(null);
 
+  React.useEffect(() => {
+    if (!isRealSession || !accessToken || enabled) return;
+    let active = true;
+    void authService
+      .setupTwoFactor(accessToken)
+      .then((res) => {
+        if (!active) return;
+        setSecret(res.secret);
+        setRecoveryCodes(res.recovery_codes);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isRealSession, accessToken, enabled]);
+
   function copySecret() {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(DEMO_SECRET);
+      void navigator.clipboard.writeText(secret);
       setCopiedKey(true);
       setTimeout(() => setCopiedKey(false), 2000);
     }
@@ -44,13 +68,13 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
 
   function copyRecoveryCodes() {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(DEMO_BACKUP_CODES.join("\n"));
+      void navigator.clipboard.writeText(recoveryCodes.join("\n"));
       setCopiedCodes(true);
       setTimeout(() => setCopiedCodes(false), 2000);
     }
   }
 
-  function handleActivate(event: React.FormEvent) {
+  async function handleActivate(event: React.FormEvent) {
     event.preventDefault();
     if (code.length !== 6) {
       setStatusMessage({
@@ -59,12 +83,58 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
       });
       return;
     }
+
+    if (isRealSession && accessToken) {
+      setSubmitting(true);
+      setStatusMessage(null);
+      try {
+        const res = await authService.confirmTwoFactor(code, accessToken);
+        setEnabled(true);
+        setStatusMessage({
+          variant: "success",
+          message: res.message,
+        });
+        onEnabled?.();
+      } catch (err) {
+        setStatusMessage({
+          variant: "error",
+          message: err instanceof Error ? err.message : "Invalid authenticator code.",
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     setEnabled(true);
     setStatusMessage({
       variant: "success",
       message: "Two-factor authentication is now enabled for your GEN CUT AI account.",
     });
     onEnabled?.();
+  }
+
+  async function handleDisable() {
+    if (isRealSession && accessToken) {
+      setSubmitting(true);
+      try {
+        const res = await authService.disableTwoFactor(accessToken);
+        setEnabled(false);
+        setCode("");
+        setStatusMessage({ variant: "success", message: res.message });
+      } catch (err) {
+        setStatusMessage({
+          variant: "error",
+          message: err instanceof Error ? err.message : "Could not disable 2FA.",
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+    setEnabled(false);
+    setCode("");
+    setStatusMessage(null);
   }
 
   return (
@@ -126,7 +196,7 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
                 </p>
                 <div className="flex items-center gap-2">
                   <code className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 font-mono text-xs font-semibold">
-                    {DEMO_SECRET}
+                    {secret}
                   </code>
                   <Button type="button" variant="outline" size="sm" onClick={copySecret}>
                     {copiedKey ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
@@ -143,8 +213,8 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
               <OtpCodeInput value={code} onChange={setCode} />
             </div>
 
-            <Button type="submit" className="w-full">
-              Enable Two-Factor Authentication
+            <Button type="submit" disabled={submitting} className="w-full">
+              {submitting ? "Verifying..." : "Enable Two-Factor Authentication"}
             </Button>
           </form>
         ) : (
@@ -161,7 +231,7 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
                 </Button>
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {DEMO_BACKUP_CODES.map((bk) => (
+                {recoveryCodes.map((bk) => (
                   <code
                     key={bk}
                     className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-center font-mono text-xs"
@@ -176,11 +246,8 @@ export function TwoFactorSetupCard({ onEnabled }: TwoFactorSetupCardProps) {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() => {
-                setEnabled(false);
-                setCode("");
-                setStatusMessage(null);
-              }}
+              disabled={submitting}
+              onClick={() => void handleDisable()}
             >
               Disable 2FA
             </Button>

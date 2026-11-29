@@ -1,5 +1,9 @@
 import base64
+import hashlib
+import hmac
 import secrets
+import struct
+import time
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -70,6 +74,45 @@ def _attach_session_cookies(response: Response, access_token: str, refresh_token
 def _clear_session_cookies(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
     response.delete_cookie(REFRESH_COOKIE_NAME, path="/")
+
+
+def _compute_totp(secret: str, for_time: int | None = None, step: int = 30) -> str:
+    """Compute a standard RFC 6238 6-digit TOTP code from an unpadded Base32 secret."""
+    padded = secret.strip().upper()
+    padded += "=" * ((8 - len(padded) % 8) % 8)
+    key = base64.b32decode(padded, casefold=True)
+    counter = int((for_time if for_time is not None else time.time()) // step)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    code_int = (struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code_int:06d}"
+
+
+def _verify_totp(secret: str | None, code: str, window: int = 1) -> bool:
+    """Validate a 6-digit TOTP code against a stored Base32 secret within +-1 step."""
+    if not secret:
+        return False
+    clean = code.strip()
+    if len(clean) != 6 or not clean.isdigit():
+        return False
+    now = int(time.time())
+    try:
+        for offset in range(-window, window + 1):
+            expected = _compute_totp(secret, for_time=now + offset * 30)
+            if hmac.compare_digest(expected, clean):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _email_verification_code(user: User) -> str:
+    """Derive a deterministic HMAC-SHA256 6-digit verification OTP bound to user identity."""
+    msg = f"email_otp:{user.id}:{user.email}:{user.created_at.isoformat()}".encode("utf-8")
+    digest = hmac.new(settings.JWT_SECRET_KEY.encode("utf-8"), msg, hashlib.sha256).digest()
+    val = int.from_bytes(digest[:4], "big") % 1_000_000
+    return f"{val:06d}"
 
 
 @router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
@@ -345,20 +388,25 @@ async def verify_email(
     payload: VerifyEmailRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AuthMessageResponse:
-    """Confirm user email ownership via signed verification token or 6-digit code."""
-    target_email = payload.email.lower().strip() if payload.email else None
-
+    """Confirm user email ownership via signed verification token or cryptographic 6-digit OTP."""
     if payload.token:
         target_email = verify_purpose_token(payload.token, "email_verification")
-    elif not (target_email and payload.code and len(payload.code) == 6):
+        user = await db.scalar(select(User).where(User.email == target_email))
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
+    elif payload.email and payload.code and len(payload.code) == 6:
+        target_email = payload.email.lower().strip()
+        user = await db.scalar(select(User).where(User.email == target_email))
+        if not user or not hmac.compare_digest(_email_verification_code(user), payload.code.strip()):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid email verification code.",
+            )
+    else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Provide a valid verification token or 6-digit code.",
+            detail="Provide a valid verification token or 6-digit verification code.",
         )
-
-    user = await db.scalar(select(User).where(User.email == target_email))
-    if not user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account not found.")
 
     user.email_verified = True
     await db.commit()
@@ -412,15 +460,35 @@ async def setup_two_factor(
     )
 
 
+@router.post("/2fa/confirm", response_model=AuthMessageResponse)
+async def confirm_two_factor_enrollment(
+    payload: TwoFactorVerifyRequest,
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AuthMessageResponse:
+    """Verify the first TOTP authenticator code and activate 2FA on the user account."""
+    user = await db.scalar(select(User).where(User.id == current_user.user_id))
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if not _verify_totp(user.two_factor_secret, payload.code.replace("-", "").strip()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid authenticator verification code.",
+        )
+    user.two_factor_enabled = True
+    await db.commit()
+    return AuthMessageResponse(message="Two-factor authentication is now enabled.")
+
+
 @router.post("/2fa/verify", response_model=AuthTokenResponse)
 async def verify_two_factor(
     payload: TwoFactorVerifyRequest,
     response: Response,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AuthTokenResponse:
-    """Complete 2FA login challenge and issue secure session cookies."""
+    """Complete 2FA login challenge after cryptographic TOTP verification."""
     clean_code = payload.code.replace("-", "").strip()
-    if len(clean_code) < 6:
+    if len(clean_code) != 6 or not clean_code.isdigit():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid 2FA verification code.",
@@ -436,6 +504,12 @@ async def verify_two_factor(
     user = await db.scalar(select(User).where(User.id == user_id))
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+
+    if not _verify_totp(user.two_factor_secret, clean_code):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect 2FA verification code.",
+        )
 
     access_token = create_access_token(user.id, user.email, user.role)
     refresh_token = create_refresh_token(user.id)
