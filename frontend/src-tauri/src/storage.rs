@@ -249,18 +249,8 @@ pub fn list_projects_in_dir(projects_dir: &Path) -> Result<Vec<LocalProjectMetad
     for entry in entries.flatten() {
         let path = entry.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if !name.ends_with(".gencut.json") {
-            continue;
-        }
-        if let Ok(raw) = fs::read_to_string(&path) {
-            if let Ok(mut doc) = serde_json::from_str::<LocalProjectDocument>(&raw) {
-                doc.metadata.missing_media_paths = doc
-                    .metadata
-                    .media_paths
-                    .iter()
-                    .filter(|p| !Path::new(p).exists())
-                    .cloned()
-                    .collect();
+        if let Some(project_id) = name.strip_suffix(".gencut.json") {
+            if let Ok(doc) = open_project_in_dir(projects_dir, project_id) {
                 items.push(doc.metadata);
             }
         }
