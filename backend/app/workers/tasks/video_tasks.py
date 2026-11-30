@@ -1,9 +1,12 @@
 import asyncio
+import logging
+import os
 from pathlib import Path
 from typing import Any
 
+from celery.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
@@ -32,7 +35,53 @@ from app.services.video_analysis_service import VideoAnalysisEngine
 from app.workers.celery_app import celery_app
 
 
+logger = logging.getLogger(__name__)
+
+_WORKER_PID: int | None = None
+_WORKER_LOOP: asyncio.AbstractEventLoop | None = None
+_WORKER_ENGINE: AsyncEngine | None = None
+_WORKER_SESSION_FACTORY: async_sessionmaker[AsyncSession] | None = None
+
+
+def _get_worker_loop() -> asyncio.AbstractEventLoop:
+    """Return a per-PID persistent event loop so asyncpg pools stay valid across ticks."""
+    global _WORKER_PID, _WORKER_LOOP, _WORKER_ENGINE, _WORKER_SESSION_FACTORY
+    pid = os.getpid()
+    if _WORKER_PID != pid or _WORKER_LOOP is None or _WORKER_LOOP.is_closed():
+        _WORKER_PID = pid
+        _WORKER_LOOP = asyncio.new_event_loop()
+        _WORKER_ENGINE = None
+        _WORKER_SESSION_FACTORY = None
+    return _WORKER_LOOP
+
+
+def _run_worker_coro(coro):
+    return _get_worker_loop().run_until_complete(coro)
+
+
 async def _with_session(fn):
+    global _WORKER_PID, _WORKER_ENGINE, _WORKER_SESSION_FACTORY
+    pid = os.getpid()
+    running_loop = asyncio.get_running_loop()
+
+    # Reuse pooled engine when running on the worker's persistent event loop;
+    # otherwise fall back to NullPool so external callers (e.g. asyncio.run/pytest) never hit loop-mismatch.
+    if _WORKER_LOOP is running_loop and _WORKER_PID == pid:
+        if _WORKER_ENGINE is None or _WORKER_SESSION_FACTORY is None:
+            _WORKER_ENGINE = create_async_engine(
+                settings.DATABASE_URL,
+                pool_pre_ping=True,
+                pool_size=4,
+                max_overflow=4,
+            )
+            _WORKER_SESSION_FACTORY = async_sessionmaker(
+                _WORKER_ENGINE,
+                expire_on_commit=False,
+                class_=AsyncSession,
+            )
+        async with _WORKER_SESSION_FACTORY() as db:
+            return await fn(db)
+
     engine = create_async_engine(settings.DATABASE_URL, poolclass=NullPool)
     session_factory = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
     try:
@@ -238,9 +287,10 @@ def transcribe_audio_task(job_id: str) -> dict[str, Any]:
     storage = StorageService()
     ffmpeg = FFmpegService()
     stt = TranscriptionService()
+    wav_path: Path | None = None
 
     try:
-        asyncio.run(
+        _run_worker_coro(
             _set_job_state(
                 job_id,
                 status="processing",
@@ -255,7 +305,7 @@ def transcribe_audio_task(job_id: str) -> dict[str, Any]:
         if not ok_wav:
             raise RuntimeError("No audio stream found in the uploaded video to transcribe.")
 
-        asyncio.run(
+        _run_worker_coro(
             _set_job_state(
                 job_id,
                 progress=55,
@@ -296,9 +346,9 @@ def transcribe_audio_task(job_id: str) -> dict[str, Any]:
                     )
                 await db.commit()
 
-            asyncio.run(_with_session(save_transcript))
+            _run_worker_coro(_with_session(save_transcript))
 
-        asyncio.run(
+        _run_worker_coro(
             _set_job_state(
                 job_id,
                 status="completed",
@@ -308,8 +358,20 @@ def transcribe_audio_task(job_id: str) -> dict[str, Any]:
             )
         )
         return stt_result
+    except SoftTimeLimitExceeded:
+        logger.error("transcribe_audio_task hit soft time limit for job %s", job_id)
+        _run_worker_coro(
+            _set_job_state(
+                job_id,
+                status="failed",
+                progress=0,
+                stage_message="Transcription timed out",
+                error_message="Task exceeded soft time limit.",
+            )
+        )
+        return {"error": "Task exceeded soft time limit."}
     except (STTNotConfiguredError, Exception) as exc:
-        asyncio.run(
+        _run_worker_coro(
             _set_job_state(
                 job_id,
                 status="failed",
@@ -319,6 +381,9 @@ def transcribe_audio_task(job_id: str) -> dict[str, Any]:
             )
         )
         return {"error": str(exc)}
+    finally:
+        if wav_path is not None:
+            wav_path.unlink(missing_ok=True)
 
 
 @celery_app.task(name="ai.render_mp4")
@@ -1206,12 +1271,15 @@ def step9e_render_video_task(self, render_job_id: str, ai_job_id: str | None = N
 
         await _with_session(op)
 
-    job = asyncio.run(_load_render())
+    job = _run_worker_coro(_load_render())
     if not job:
         return {"error": "Render job not found"}
 
+    if job["status"] == "completed":
+        return {"status": "completed", "deduplicated": True, "output_key": job.get("output_key")}
+
     if job["cancel_requested"] or job["status"] == "cancelled":
-        asyncio.run(
+        _run_worker_coro(
             _update_render(
                 status="cancelled",
                 progress=0,
@@ -1306,10 +1374,10 @@ def step9e_render_video_task(self, render_job_id: str, ai_job_id: str | None = N
         vtt_path = (storage.local_root / vtt_key) if vtt_key else None
 
         def on_progress(pct: int, msg: str):
-            asyncio.run(_update_render(progress=pct, stage_message=msg))
+            _run_worker_coro(_update_render(progress=pct, stage_message=msg))
 
         def check_cancel() -> bool:
-            return asyncio.run(_is_cancelled())
+            return _run_worker_coro(_is_cancelled())
 
         info = renderer.render_timeline_sync(
             video_clips=video_clips,
@@ -1346,6 +1414,19 @@ def step9e_render_video_task(self, render_job_id: str, ai_job_id: str | None = N
         from app.services.credit_engine import CreditEngine
         asyncio.run(_with_session(lambda db: CreditEngine.settle_render_usage(db, render_job_id=render_job_id, success=True)))
         return {"status": "completed", "output_key": mp4_key, **info}
+    except SoftTimeLimitExceeded:
+        logger.error("step9e_render_video_task hit soft time limit for job %s", render_job_id)
+        _run_worker_coro(
+            _update_render(
+                status="failed",
+                progress=0,
+                stage_message="FFmpeg render timed out",
+                error_message="Render exceeded soft time limit.",
+            )
+        )
+        from app.services.credit_engine import CreditEngine
+        _run_worker_coro(_with_session(lambda db: CreditEngine.settle_render_usage(db, render_job_id=render_job_id, success=False, reason="Render exceeded soft time limit")))
+        return {"error": "Render exceeded soft time limit."}
     except Exception as exc:
         cancelled_now = asyncio.run(_is_cancelled())
         if cancelled_now:

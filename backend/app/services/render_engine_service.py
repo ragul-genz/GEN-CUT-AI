@@ -2,6 +2,8 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -198,6 +200,7 @@ class RenderEngineService:
         denoise: bool = False,
         on_progress: Callable[[int, str], None] | None = None,
         is_cancelled: Callable[[], bool] | None = None,
+        render_timeout_seconds: int | None = None,
     ) -> dict[str, Any]:
         if not video_clips:
             raise ValueError("No renderable video clips supplied.")
@@ -207,14 +210,6 @@ class RenderEngineService:
 
         # Preserve sequence order by timeline startSec so reordering works naturally
         ordered_videos = sorted(video_clips, key=lambda c: float(c.get("startSec", 0.0)))
-
-        # Write SRT and VTT exports outside temp dir so they persist beside the MP4 export
-        if output_srt_path and caption_cues:
-            output_srt_path.parent.mkdir(parents=True, exist_ok=True)
-            output_srt_path.write_text(generate_srt_content(caption_cues, mode="sentence"), encoding="utf-8")
-        if output_vtt_path and caption_cues:
-            output_vtt_path.parent.mkdir(parents=True, exist_ok=True)
-            output_vtt_path.write_text(generate_vtt_content(caption_cues, mode="sentence"), encoding="utf-8")
 
         filter_summary: dict[str, Any] = {
             "video_clip_count": len(ordered_videos),
@@ -582,36 +577,111 @@ class RenderEngineService:
                 ]
             )
 
-            proc = subprocess.Popen(
-                final_cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
+            stderr_log_path = work_dir / "ffmpeg_master_stderr.log"
+            timeout_sec = max(
+                1,
+                int(render_timeout_seconds)
+                if render_timeout_seconds is not None
+                else max(240, int(expected_total_dur * 15) + 120),
             )
-            try:
-                if proc.stdout:
-                    for raw_line in proc.stdout:
-                        if is_cancelled and is_cancelled():
-                            proc.terminate()
-                            proc.wait(timeout=5)
-                            raise RuntimeError("Render cancelled by user.")
-                        line = raw_line.strip()
-                        if line.startswith("out_time_us="):
-                            try:
-                                us = int(line.split("=", 1)[1])
-                                pct = min(98, 62 + int(((us / 1_000_000.0) / max(0.5, expected_total_dur)) * 36))
-                                if on_progress:
-                                    on_progress(pct, "Encoding final H.264 MP4 master...")
-                            except ValueError:
-                                pass
-                _, stderr = proc.communicate(timeout=240)
-            except Exception:
-                if proc.poll() is None:
-                    proc.kill()
-                raise
+            timed_out = threading.Event()
+            deadline = time.monotonic() + timeout_sec
+
+            def _terminate_proc(p: subprocess.Popen[str]) -> None:
+                if p.poll() is not None:
+                    return
+                try:
+                    p.terminate()
+                    p.wait(timeout=5)
+                except Exception:
+                    try:
+                        p.kill()
+                        p.wait(timeout=5)
+                    except Exception:
+                        pass
+
+            with open(stderr_log_path, "w+", encoding="utf-8", errors="replace") as stderr_fh:
+                proc = subprocess.Popen(
+                    final_cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=stderr_fh,
+                    text=True,
+                )
+                timer = threading.Timer(
+                    timeout_sec,
+                    lambda: (timed_out.set(), _terminate_proc(proc)),
+                )
+                timer.daemon = True
+                timer.start()
+                try:
+                    if proc.stdout:
+                        for raw_line in proc.stdout:
+                            if timed_out.is_set() or time.monotonic() > deadline:
+                                timed_out.set()
+                                _terminate_proc(proc)
+                                raise TimeoutError(
+                                    f"FFmpeg final master encode exceeded timeout of {timeout_sec}s."
+                                )
+                            if is_cancelled and is_cancelled():
+                                _terminate_proc(proc)
+                                raise RuntimeError("Render cancelled by user.")
+                            line = raw_line.strip()
+                            if line.startswith("out_time_us="):
+                                try:
+                                    us = int(line.split("=", 1)[1])
+                                    pct = min(
+                                        98,
+                                        62 + int(((us / 1_000_000.0) / max(0.5, expected_total_dur)) * 36),
+                                    )
+                                    if on_progress:
+                                        on_progress(pct, "Encoding final H.264 MP4 master...")
+                                except ValueError:
+                                    pass
+
+                    remaining = max(1.0, deadline - time.monotonic())
+                    proc.wait(timeout=remaining)
+                except subprocess.TimeoutExpired as exc:
+                    timed_out.set()
+                    _terminate_proc(proc)
+                    raise TimeoutError(
+                        f"FFmpeg final master encode exceeded timeout of {timeout_sec}s."
+                    ) from exc
+                except Exception:
+                    _terminate_proc(proc)
+                    if output_mp4_path.exists():
+                        output_mp4_path.unlink(missing_ok=True)
+                    raise
+                finally:
+                    timer.cancel()
+                    if proc.stdout:
+                        try:
+                            proc.stdout.close()
+                        except Exception:
+                            pass
+                    if proc.poll() is None:
+                        _terminate_proc(proc)
+
+            if timed_out.is_set():
+                if output_mp4_path.exists():
+                    output_mp4_path.unlink(missing_ok=True)
+                raise TimeoutError(f"FFmpeg final master encode exceeded timeout of {timeout_sec}s.")
+
+            stderr_tail = ""
+            if stderr_log_path.exists():
+                stderr_tail = stderr_log_path.read_text(encoding="utf-8", errors="replace")[-800:]
 
             if proc.returncode != 0 or not output_mp4_path.exists():
-                raise RuntimeError(f"FFmpeg final master encode failed: {(stderr or '')[-400:]}")
+                if output_mp4_path.exists():
+                    output_mp4_path.unlink(missing_ok=True)
+                raise RuntimeError(f"FFmpeg final master encode failed: {stderr_tail[-400:]}")
+
+        # Write SRT and VTT exports only after MP4 render succeeds cleanly
+        if output_srt_path and caption_cues:
+            output_srt_path.parent.mkdir(parents=True, exist_ok=True)
+            output_srt_path.write_text(generate_srt_content(caption_cues, mode="sentence"), encoding="utf-8")
+        if output_vtt_path and caption_cues:
+            output_vtt_path.parent.mkdir(parents=True, exist_ok=True)
+            output_vtt_path.write_text(generate_vtt_content(caption_cues, mode="sentence"), encoding="utf-8")
 
         # Verify actual rendered duration via ffprobe
         probe_cmd = [

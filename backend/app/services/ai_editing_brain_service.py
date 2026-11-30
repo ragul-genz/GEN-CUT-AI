@@ -499,6 +499,33 @@ class AiEditingBrainService:
         ]
         active_op_types = {op.operation_type for op in active_ops}
 
+        def _resolve_broll_object_key(title: str, op_type: str) -> str:
+            from app.services.broll_service import CURATED_BROLL_CATALOG, _render_studio_broll_mp4
+            from app.services.storage_service import StorageService
+
+            tokens = {
+                w.strip(".,!?;:\"'()[]{}").lower()
+                for w in f"{title} {op_type}".split()
+                if len(w.strip(".,!?;:\"'()[]{}")) >= 3
+            }
+            best_spec = CURATED_BROLL_CATALOG[0]
+            best_score = -1
+            for spec in CURATED_BROLL_CATALOG:
+                spec_tokens = {
+                    w.lower()
+                    for w in [spec["title"], spec["category"], spec["mood"], *(spec.get("tags") or [])]
+                }
+                score = len(tokens & spec_tokens)
+                if score > best_score:
+                    best_score = score
+                    best_spec = spec
+
+            obj_key = f"broll/{best_spec['slug']}.mp4"
+            local_path = StorageService().local_root / obj_key
+            if not local_path.exists():
+                _render_studio_broll_mp4(local_path, best_spec)
+            return obj_key
+
         compiled_clips: list[dict[str, Any]] = []
         cursor = 0.0
         for idx, c in enumerate(plan.clips, start=1):
@@ -526,7 +553,11 @@ class AiEditingBrainService:
                     "trackId": track_id,
                     "kind": c.kind,
                     "title": c.title,
-                    "objectKey": primary_object_key if c.kind in ("main", "voice") else None,
+                    "objectKey": (
+                        primary_object_key
+                        if c.kind in ("main", "voice")
+                        else (_resolve_broll_object_key(c.title, c.operation_type) if c.kind == "broll" else None)
+                    ),
                     "startSec": start_pos,
                     "trimInSec": src_start,
                     "durationSec": dur,

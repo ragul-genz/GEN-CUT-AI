@@ -1,5 +1,5 @@
 from functools import lru_cache
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -73,6 +73,13 @@ class Settings(BaseSettings):
     PRO_PLAN_MONTHLY_PRICE_CENTS: int = 2900
     BUSINESS_PLAN_MONTHLY_CREDITS: int = 4000
     BUSINESS_PLAN_MONTHLY_PRICE_CENTS: int = 7900
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self):
+        if self.ENVIRONMENT.strip().lower() == "production":
+            if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == "replace-with-32-byte-random-secret" or len(self.JWT_SECRET_KEY) < 32:
+                raise ValueError("JWT_SECRET_KEY must be set to a strong >=32-char secret in production.")
+        return self
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

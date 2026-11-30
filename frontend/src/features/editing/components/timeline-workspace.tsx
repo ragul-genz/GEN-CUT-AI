@@ -142,7 +142,14 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
   const [extraMedia, setExtraMedia] = React.useState<ProjectMediaItem[]>([]);
   const clipCounterRef = React.useRef(10);
   const autoSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirtyRef = React.useRef(false);
+  const editSeqRef = React.useRef(0);
+  const docRef = React.useRef(doc);
+
+  React.useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
 
   // Hydrate project, analysis, Step 9B scenes/waveform, Step 9C captions, Step 9E renders & timeline
   React.useEffect(() => {
@@ -170,7 +177,13 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
         setAnalysis(analysisRes);
         const seed = buildInitialTimeline(projectId, proj, analysisRes);
 
-        if (
+        if (dirtyRef.current && docRef.current.clips.length > 0) {
+          // Preserve recovered local crash-recovery draft instead of overwriting with older server state
+          setVersion(timelineRes?.version ?? 1);
+          setRevisions(timelineRes?.revisions ?? []);
+          setSaveNote("Recovered unsaved draft");
+          setSaveState("idle");
+        } else if (
           timelineRes &&
           Array.isArray(timelineRes.timeline_state?.clips) &&
           Array.isArray(timelineRes.timeline_state?.tracks)
@@ -181,6 +194,7 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
             clips: timelineRes.timeline_state.clips,
             zoomPxPerSec: Number(timelineRes.timeline_state.zoomPxPerSec ?? seed.zoomPxPerSec),
           };
+          docRef.current = loadedDoc;
           setDoc(loadedDoc);
           setSelectedClipId(loadedDoc.clips[0]?.id ?? null);
           setVersion(timelineRes.version);
@@ -188,6 +202,7 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
           setSaveNote(`Synced v${timelineRes.version}`);
           setSaveState("saved");
         } else {
+          docRef.current = seed;
           setDoc(seed);
           setSelectedClipId(seed.clips[0]?.id ?? null);
           setRevisions(timelineRes?.revisions ?? []);
@@ -270,12 +285,60 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
     return () => clearInterval(timer);
   }, [isPlaying, playbackSpeed, totalDurationSec]);
 
+  const writeLocalDraft = React.useCallback(
+    (targetDoc: TimelineDocument) => {
+      if (typeof window === "undefined") return;
+      const key = `gencut_draft_${projectId}`;
+      const payload = JSON.stringify({
+        savedAt: Date.now(),
+        editSeq: editSeqRef.current,
+        doc: targetDoc,
+      });
+      try {
+        window.localStorage.setItem(key, payload);
+      } catch {
+        // Handle QuotaExceededError by pruning older project drafts first
+        try {
+          for (let i = window.localStorage.length - 1; i >= 0; i--) {
+            const k = window.localStorage.key(i);
+            if (k && k.startsWith("gencut_draft_") && k !== key) {
+              window.localStorage.removeItem(k);
+            }
+          }
+          window.localStorage.setItem(key, payload);
+        } catch {
+          // Storage full; keep in-memory state safely without crashing
+        }
+      }
+    },
+    [projectId]
+  );
+
+  const clearLocalDraft = React.useCallback(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.removeItem(`gencut_draft_${projectId}`);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [projectId]);
+
+  const persistRef = React.useRef<
+    ((targetDoc: TimelineDocument, options: { createRevision: boolean; label: string }) => Promise<void>) | null
+  >(null);
+
   const persistTimeline = React.useCallback(
     async (
       targetDoc: TimelineDocument,
       options: { createRevision: boolean; label: string }
     ) => {
+      const seqAtSaveStart = editSeqRef.current;
+      writeLocalDraft(targetDoc);
+
       if (!isPersisted || !accessToken || accessToken === "dev-mock-token") {
+        if (editSeqRef.current === seqAtSaveStart) {
+          dirtyRef.current = false;
+        }
         setSaveState("saved");
         setSaveNote("Local draft saved");
         return;
@@ -296,20 +359,78 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
         );
         setVersion(saved.version);
         setRevisions(saved.revisions ?? []);
-        setSaveState("saved");
-        setSaveNote(`Saved v${saved.version}`);
-        dirtyRef.current = false;
+        if (editSeqRef.current === seqAtSaveStart) {
+          dirtyRef.current = false;
+          clearLocalDraft();
+          setSaveState("saved");
+          setSaveNote(`Saved v${saved.version}`);
+        } else {
+          // Newer edits arrived while save request was in flight
+          setSaveState("idle");
+          setSaveNote("Unsaved edits");
+        }
       } catch {
         setSaveState("error");
         setSaveNote("Save retry pending");
+        if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = setTimeout(() => {
+          if (dirtyRef.current) {
+            void persistRef.current?.(docRef.current, { createRevision: false, label: "Auto-save retry" });
+          }
+        }, 5000);
       }
     },
-    [isPersisted, accessToken, projectId]
+    [isPersisted, accessToken, projectId, writeLocalDraft, clearLocalDraft]
   );
+
+  React.useEffect(() => {
+    persistRef.current = persistTimeline;
+  }, [persistTimeline]);
+
+  // Restore any interrupted local crash-recovery draft asynchronously on mount
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      try {
+        const raw = window.localStorage.getItem(`gencut_draft_${projectId}`);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as { savedAt?: number; doc?: TimelineDocument };
+        if (parsed?.doc && Array.isArray(parsed.doc.clips) && Array.isArray(parsed.doc.tracks)) {
+          docRef.current = parsed.doc;
+          dirtyRef.current = true;
+          setDoc(parsed.doc);
+          setSaveState("idle");
+          setSaveNote("Recovered unsaved draft");
+        }
+      } catch {
+        // Ignore malformed local draft
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [projectId]);
+
+  // Flush unsaved draft to localStorage before tab close or refresh
+  React.useEffect(() => {
+    function handleBeforeUnload() {
+      if (dirtyRef.current) {
+        writeLocalDraft(docRef.current);
+      }
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, [writeLocalDraft]);
 
   // Debounced auto-save whenever document mutates
   React.useEffect(() => {
     if (!dirtyRef.current || !doc.settings.autoSaveEnabled) return;
+    writeLocalDraft(doc);
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
       void persistTimeline(doc, { createRevision: true, label: "Auto-save" });
@@ -317,22 +438,23 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     };
-  }, [doc, persistTimeline]);
+  }, [doc, persistTimeline, writeLocalDraft]);
 
   const applyDocChange = React.useCallback(
     (updater: (prev: TimelineDocument) => TimelineDocument, commitHistory = true) => {
+      const prev = docRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      editSeqRef.current += 1;
       dirtyRef.current = true;
+      docRef.current = next;
       setSaveState("idle");
       setSaveNote("Unsaved edits");
-      setDoc((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        if (commitHistory) {
-          setUndoStack((stack) => [...stack.slice(-39), prev]);
-          setRedoStack([]);
-        }
-        return next;
-      });
+      if (commitHistory) {
+        setUndoStack((stack) => [...stack.slice(-39), prev]);
+        setRedoStack([]);
+      }
+      setDoc(next);
     },
     []
   );
@@ -691,6 +813,8 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
         setSaveState("saved");
         setSaveNote(`Restored v${restored.version}`);
       }
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : "Failed to restore timeline revision.");
     } finally {
       setRestoringRevisionId(null);
     }
@@ -1653,6 +1777,7 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
                   <option value="16:9">16:9</option>
                   <option value="9:16">9:16</option>
                   <option value="1:1">1:1</option>
+                  <option value="4:5">4:5</option>
                 </select>
               </div>
               <div>

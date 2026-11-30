@@ -48,6 +48,165 @@ interface MultiTrackTimelineProps {
 
 type DragMode = "move" | "trim-start" | "trim-end";
 
+function buildWaveformSvgPath(peaks: number[]): string {
+  const sample = peaks.slice(0, 48);
+  if (sample.length === 0) return "";
+  const step = 100 / sample.length;
+  return sample
+    .map((peak, idx) => {
+      const x = (idx * step + step * 0.2).toFixed(2);
+      const w = Math.max(0.8, step * 0.65).toFixed(2);
+      const h = Math.max(2.5, Math.min(20, peak * 20)).toFixed(2);
+      const y = (20 - Number(h)).toFixed(2);
+      return `M${x} ${y}h${w}v${h}h-${w}z`;
+    })
+    .join("");
+}
+
+interface TimelineLanesProps {
+  tracks: TimelineTrack[];
+  clipsByTrack: Map<string, TimelineClip[]>;
+  selectedClipId: string | null;
+  zoomPxPerSec: number;
+  rulerTicks: number[];
+  scenes: SceneItem[];
+  waveformPath: string;
+  onRulerClick: (ev: React.MouseEvent<HTMLDivElement>) => void;
+  onSeek: (sec: number) => void;
+  onSelectClip: (clipId: string | null) => void;
+  onStartClipDrag: (ev: React.PointerEvent, clip: TimelineClip, mode: DragMode) => void;
+}
+
+const TimelineLanes = React.memo(function TimelineLanes({
+  tracks,
+  clipsByTrack,
+  selectedClipId,
+  zoomPxPerSec,
+  rulerTicks,
+  scenes,
+  waveformPath,
+  onRulerClick,
+  onSeek,
+  onSelectClip,
+  onStartClipDrag,
+}: TimelineLanesProps) {
+  return (
+    <>
+      {/* Time Ruler + Scene Markers */}
+      <div
+        onClick={onRulerClick}
+        className="relative h-7 cursor-pointer border-b bg-[#0E1018]"
+        style={{ borderColor: "var(--studio-border)" }}
+      >
+        {rulerTicks.map((sec) => (
+          <div
+            key={sec}
+            className="absolute top-0 flex h-full flex-col justify-between border-l border-slate-800 pl-1"
+            style={{ left: `${sec * zoomPxPerSec}px` }}
+          >
+            <span className="font-mono text-[9px] text-slate-500">{sec}s</span>
+          </div>
+        ))}
+        {scenes.map((sc) => (
+          <button
+            key={`marker-${sc.id ?? sc.index}`}
+            type="button"
+            aria-label={`Scene marker ${sc.index}`}
+            title={`Scene ${sc.index}: ${sc.start_sec}s – ${sc.end_sec}s`}
+            onClick={(ev) => {
+              ev.stopPropagation();
+              onSeek(sc.start_sec);
+            }}
+            className="absolute bottom-0.5 z-20 -translate-x-1/2 rounded bg-amber-400/90 px-1 font-mono text-[8px] font-bold text-black hover:bg-amber-300"
+            style={{ left: `${sc.start_sec * zoomPxPerSec}px` }}
+          >
+            S{sc.index}
+          </button>
+        ))}
+      </div>
+
+      {/* Track Rows */}
+      {tracks.map((track) => {
+        const trackClips = clipsByTrack.get(track.id) ?? [];
+        return (
+          <div
+            key={track.id}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) {
+                const rect = e.currentTarget.getBoundingClientRect();
+                onSeek(Math.max(0, Number(((e.clientX - rect.left) / zoomPxPerSec).toFixed(2))));
+                onSelectClip(null);
+              }
+            }}
+            className={cn(
+              "relative h-8 border-b transition-opacity",
+              track.locked && "bg-amber-950/10",
+              !track.visible && "opacity-45"
+            )}
+            style={{ borderColor: "var(--studio-border)" }}
+          >
+            {trackClips.map((clip) => {
+              const leftPx = clip.startSec * zoomPxPerSec;
+              const widthPx = Math.max(26, clip.durationSec * zoomPxPerSec);
+              const isSelected = clip.id === selectedClipId;
+              return (
+                <div
+                  key={clip.id}
+                  data-clip-id={clip.id}
+                  onPointerDown={(ev) => onStartClipDrag(ev, clip, "move")}
+                  className={cn(
+                    "group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded border px-2 text-[10px] font-medium text-white active:cursor-grabbing",
+                    isSelected
+                      ? "z-10 border-white ring-1 ring-white/70"
+                      : "border-white/20 hover:border-white/50"
+                  )}
+                  style={{
+                    left: `${leftPx}px`,
+                    width: `${widthPx}px`,
+                    backgroundColor: `${track.accentColor}38`,
+                    borderLeftColor: track.accentColor,
+                    borderLeftWidth: "3px",
+                  }}
+                >
+                  {/* Left Trim Handle */}
+                  <div
+                    data-trim="start"
+                    onPointerDown={(ev) => onStartClipDrag(ev, clip, "trim-start")}
+                    className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/50"
+                  />
+
+                  <span className="relative z-10 truncate font-mono">
+                    {clip.title} ({clip.durationSec.toFixed(1)}s)
+                  </span>
+
+                  {(clip.kind === "voice" || clip.kind === "music" || clip.kind === "main") &&
+                  waveformPath ? (
+                    <svg
+                      viewBox="0 0 100 20"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-1 bottom-0.5 h-3 w-[calc(100%-8px)] opacity-35"
+                    >
+                      <path d={waveformPath} fill="white" />
+                    </svg>
+                  ) : null}
+
+                  {/* Right Trim Handle */}
+                  <div
+                    data-trim="end"
+                    onPointerDown={(ev) => onStartClipDrag(ev, clip, "trim-end")}
+                    className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/50"
+                  />
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </>
+  );
+});
+
 export function MultiTrackTimeline({
   fps,
   tracks,
@@ -105,47 +264,57 @@ export function MultiTrackTimeline({
       playheadSec < selectedClip.startSec + selectedClip.durationSec - 0.2
   );
 
-  // Smooth pointer drag handling for moving & edge-trimming clips
+  const latestClipsRef = React.useRef(clips);
+  const zoomRef = React.useRef(zoomPxPerSec);
+  const onCommitRef = React.useRef(onCommitClipTransform);
+
+  React.useEffect(() => {
+    latestClipsRef.current = clips;
+    zoomRef.current = zoomPxPerSec;
+    onCommitRef.current = onCommitClipTransform;
+  }, [clips, zoomPxPerSec, onCommitClipTransform]);
+
+  // Smooth pointer drag handling for moving & edge-trimming clips without listener churn
   React.useEffect(() => {
     if (!dragState) return;
+    const activeDrag = dragState;
 
     function handleMove(ev: PointerEvent) {
-      if (!dragState) return;
-      const dx = ev.clientX - dragState.startX;
-      const dt = dx / zoomPxPerSec;
+      const dx = ev.clientX - activeDrag.startX;
+      const dt = dx / zoomRef.current;
 
-      if (dragState.mode === "move") {
-        const nextStart = Math.max(0, Number((dragState.origStart + dt).toFixed(2)));
-        onCommitClipTransform(
-          dragState.clipId,
+      if (activeDrag.mode === "move") {
+        const nextStart = Math.max(0, Number((activeDrag.origStart + dt).toFixed(2)));
+        onCommitRef.current(
+          activeDrag.clipId,
           {
             startSec: nextStart,
-            durationSec: dragState.origDur,
-            trimInSec: dragState.origTrimIn,
+            durationSec: activeDrag.origDur,
+            trimInSec: activeDrag.origTrimIn,
           },
           false
         );
-      } else if (dragState.mode === "trim-start") {
+      } else if (activeDrag.mode === "trim-start") {
         const clampedDt = Math.min(
-          dragState.origDur - 0.25,
-          Math.max(-dragState.origStart, dt)
+          activeDrag.origDur - 0.25,
+          Math.max(-activeDrag.origStart, dt)
         );
-        const nextStart = Number((dragState.origStart + clampedDt).toFixed(2));
-        const nextDur = Number((dragState.origDur - clampedDt).toFixed(2));
-        const nextTrimIn = Math.max(0, Number((dragState.origTrimIn + clampedDt).toFixed(2)));
-        onCommitClipTransform(
-          dragState.clipId,
+        const nextStart = Number((activeDrag.origStart + clampedDt).toFixed(2));
+        const nextDur = Number((activeDrag.origDur - clampedDt).toFixed(2));
+        const nextTrimIn = Math.max(0, Number((activeDrag.origTrimIn + clampedDt).toFixed(2)));
+        onCommitRef.current(
+          activeDrag.clipId,
           { startSec: nextStart, durationSec: nextDur, trimInSec: nextTrimIn },
           false
         );
       } else {
-        const nextDur = Math.max(0.25, Number((dragState.origDur + dt).toFixed(2)));
-        onCommitClipTransform(
-          dragState.clipId,
+        const nextDur = Math.max(0.25, Number((activeDrag.origDur + dt).toFixed(2)));
+        onCommitRef.current(
+          activeDrag.clipId,
           {
-            startSec: dragState.origStart,
+            startSec: activeDrag.origStart,
             durationSec: nextDur,
-            trimInSec: dragState.origTrimIn,
+            trimInSec: activeDrag.origTrimIn,
           },
           false
         );
@@ -153,11 +322,10 @@ export function MultiTrackTimeline({
     }
 
     function handleUp() {
-      if (!dragState) return;
-      const current = clips.find((c) => c.id === dragState.clipId);
+      const current = latestClipsRef.current.find((c) => c.id === activeDrag.clipId);
       if (current) {
-        onCommitClipTransform(
-          dragState.clipId,
+        onCommitRef.current(
+          activeDrag.clipId,
           {
             startSec: current.startSec,
             durationSec: current.durationSec,
@@ -169,50 +337,85 @@ export function MultiTrackTimeline({
       setDragState(null);
     }
 
+    function handleAbort() {
+      setDragState(null);
+    }
+
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleAbort);
+    window.addEventListener("blur", handleAbort);
     return () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleAbort);
+      window.removeEventListener("blur", handleAbort);
     };
-  }, [dragState, zoomPxPerSec, clips, onCommitClipTransform]);
+  }, [dragState]);
 
-  function startClipDrag(
-    ev: React.PointerEvent,
-    clip: TimelineClip,
-    mode: DragMode
-  ) {
-    ev.stopPropagation();
-    const track = tracks.find((t) => t.id === clip.trackId);
-    onSelectClip(clip.id);
-    if (track?.locked) return;
+  const tracksRef = React.useRef(tracks);
+  const onSelectClipRef = React.useRef(onSelectClip);
+  React.useEffect(() => {
+    tracksRef.current = tracks;
+    onSelectClipRef.current = onSelectClip;
+  }, [tracks, onSelectClip]);
 
-    setDragState({
-      clipId: clip.id,
-      mode,
-      startX: ev.clientX,
-      origStart: clip.startSec,
-      origDur: clip.durationSec,
-      origTrimIn: clip.trimInSec,
-      snapshot: {
-        startSec: clip.startSec,
-        durationSec: clip.durationSec,
-        trimInSec: clip.trimInSec,
-      },
-    });
-  }
+  const startClipDrag = React.useCallback(
+    (ev: React.PointerEvent, clip: TimelineClip, mode: DragMode) => {
+      ev.stopPropagation();
+      const track = tracksRef.current.find((t) => t.id === clip.trackId);
+      onSelectClipRef.current(clip.id);
+      if (track?.locked) return;
 
-  function handleRulerClick(ev: React.MouseEvent<HTMLDivElement>) {
-    const rect = ev.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, ev.clientX - rect.left);
-    onSeek(Number((x / zoomPxPerSec).toFixed(2)));
-  }
+      setDragState({
+        clipId: clip.id,
+        mode,
+        startX: ev.clientX,
+        origStart: clip.startSec,
+        origDur: clip.durationSec,
+        origTrimIn: clip.trimInSec,
+        snapshot: {
+          startSec: clip.startSec,
+          durationSec: clip.durationSec,
+          trimInSec: clip.trimInSec,
+        },
+      });
+    },
+    []
+  );
 
-  const rulerTicks: number[] = [];
-  const stepSec = zoomPxPerSec < 45 ? 2 : 1;
-  for (let s = 0; s <= totalSec; s += stepSec) {
-    rulerTicks.push(s);
-  }
+  const handleRulerClick = React.useCallback(
+    (ev: React.MouseEvent<HTMLDivElement>) => {
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const x = Math.max(0, ev.clientX - rect.left);
+      onSeek(Number((x / zoomRef.current).toFixed(2)));
+    },
+    [onSeek]
+  );
+
+  const rulerTicks = React.useMemo(() => {
+    const ticks: number[] = [];
+    const stepSec = zoomPxPerSec < 45 ? 2 : 1;
+    for (let s = 0; s <= totalSec; s += stepSec) {
+      ticks.push(s);
+    }
+    return ticks;
+  }, [totalSec, zoomPxPerSec]);
+
+  const clipsByTrack = React.useMemo(() => {
+    const map = new Map<string, TimelineClip[]>();
+    for (const c of clips) {
+      const arr = map.get(c.trackId);
+      if (arr) {
+        arr.push(c);
+      } else {
+        map.set(c.trackId, [c]);
+      }
+    }
+    return map;
+  }, [clips]);
+
+  const waveformPath = React.useMemo(() => buildWaveformSvgPath(waveformPeaks), [waveformPeaks]);
 
   return (
     <section
@@ -408,7 +611,7 @@ export function MultiTrackTimeline({
           className="relative flex-1"
           style={{ minWidth: `${timelineWidthPx}px` }}
         >
-          {/* Time Ruler */}
+          {/* Accessible Time Ruler Overlay */}
           <div
             role="slider"
             aria-label="Timeline playhead scrubber"
@@ -417,115 +620,22 @@ export function MultiTrackTimeline({
             aria-valuenow={playheadSec}
             tabIndex={0}
             onClick={handleRulerClick}
-            className="relative h-7 cursor-pointer border-b bg-[#0E1018]"
-            style={{ borderColor: "var(--studio-border)" }}
-          >
-            {rulerTicks.map((sec) => (
-              <div
-                key={sec}
-                className="absolute top-0 flex h-full flex-col justify-between border-l border-slate-800 pl-1"
-                style={{ left: `${sec * zoomPxPerSec}px` }}
-              >
-                <span className="font-mono text-[9px] text-slate-500">{sec}s</span>
-              </div>
-            ))}
-            {scenes.map((sc) => (
-              <button
-                key={`marker-${sc.id ?? sc.index}`}
-                type="button"
-                aria-label={`Scene marker ${sc.index}`}
-                title={`Scene ${sc.index}: ${sc.start_sec}s – ${sc.end_sec}s`}
-                onClick={(ev) => {
-                  ev.stopPropagation();
-                  onSeek(sc.start_sec);
-                }}
-                className="absolute bottom-0.5 z-20 -translate-x-1/2 rounded bg-amber-400/90 px-1 font-mono text-[8px] font-bold text-black hover:bg-amber-300"
-                style={{ left: `${sc.start_sec * zoomPxPerSec}px` }}
-              >
-                S{sc.index}
-              </button>
-            ))}
-          </div>
+            className="absolute inset-x-0 top-0 z-10 h-7 cursor-pointer"
+          />
 
-          {/* Track Rows */}
-          {tracks.map((track) => {
-            const trackClips = clips.filter((c) => c.trackId === track.id);
-            return (
-              <div
-                key={track.id}
-                onClick={(e) => {
-                  if (e.target === e.currentTarget) {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    onSeek(Math.max(0, Number(((e.clientX - rect.left) / zoomPxPerSec).toFixed(2))));
-                    onSelectClip(null);
-                  }
-                }}
-                className={cn(
-                  "relative h-8 border-b transition-opacity",
-                  track.locked && "bg-amber-950/10",
-                  !track.visible && "opacity-45"
-                )}
-                style={{ borderColor: "var(--studio-border)" }}
-              >
-                {trackClips.map((clip) => {
-                  const leftPx = clip.startSec * zoomPxPerSec;
-                  const widthPx = Math.max(26, clip.durationSec * zoomPxPerSec);
-                  const isSelected = clip.id === selectedClipId;
-                  return (
-                    <div
-                      key={clip.id}
-                      data-clip-id={clip.id}
-                      onPointerDown={(ev) => startClipDrag(ev, clip, "move")}
-                      className={cn(
-                        "group absolute top-1 flex h-6 cursor-grab items-center overflow-hidden rounded border px-2 text-[10px] font-medium text-white active:cursor-grabbing",
-                        isSelected
-                          ? "z-10 border-white ring-1 ring-white/70"
-                          : "border-white/20 hover:border-white/50"
-                      )}
-                      style={{
-                        left: `${leftPx}px`,
-                        width: `${widthPx}px`,
-                        backgroundColor: `${track.accentColor}38`,
-                        borderLeftColor: track.accentColor,
-                        borderLeftWidth: "3px",
-                      }}
-                    >
-                      {/* Left Trim Handle */}
-                      <div
-                        data-trim="start"
-                        onPointerDown={(ev) => startClipDrag(ev, clip, "trim-start")}
-                        className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/50"
-                      />
-
-                      <span className="relative z-10 truncate font-mono">
-                        {clip.title} ({clip.durationSec.toFixed(1)}s)
-                      </span>
-
-                      {(clip.kind === "voice" || clip.kind === "music" || clip.kind === "main") &&
-                      waveformPeaks.length > 0 ? (
-                        <div className="pointer-events-none absolute inset-x-1 bottom-0.5 flex h-3 items-end gap-[1px] opacity-35">
-                          {waveformPeaks.slice(0, 40).map((peak, pIdx) => (
-                            <div
-                              key={pIdx}
-                              className="flex-1 bg-white"
-                              style={{ height: `${Math.max(12, Math.round(peak * 100))}%` }}
-                            />
-                          ))}
-                        </div>
-                      ) : null}
-
-                      {/* Right Trim Handle */}
-                      <div
-                        data-trim="end"
-                        onPointerDown={(ev) => startClipDrag(ev, clip, "trim-end")}
-                        className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize bg-white/0 hover:bg-white/50"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
+          <TimelineLanes
+            tracks={tracks}
+            clipsByTrack={clipsByTrack}
+            selectedClipId={selectedClipId}
+            zoomPxPerSec={zoomPxPerSec}
+            rulerTicks={rulerTicks}
+            scenes={scenes}
+            waveformPath={waveformPath}
+            onRulerClick={handleRulerClick}
+            onSeek={onSeek}
+            onSelectClip={onSelectClip}
+            onStartClipDrag={startClipDrag}
+          />
 
           {/* Vertical Playhead Line */}
           <div

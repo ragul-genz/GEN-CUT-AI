@@ -507,6 +507,7 @@ async def remove_uploaded_media(
 
 @router.get("/media/file")
 async def stream_uploaded_media(
+    db: Annotated[AsyncSession, Depends(get_db)],
     object_key: str = Query(..., min_length=5),
     token: str | None = Query(default=None),
     authorization: str | None = Header(default=None),
@@ -523,11 +524,19 @@ async def stream_uploaded_media(
 
     try:
         payload = jwt.decode(raw_token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        if payload.get("type") != "access":
+            raise ValueError("Invalid token type")
         user_id = str(payload.get("sub") or "")
         if not user_id:
             raise ValueError("Missing subject")
     except (JWTError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token.") from exc
+
+    from app.models.user import User
+
+    user = await db.scalar(select(User).where(User.id == user_id))
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User inactive or not found.")
 
     if not (
         object_key.startswith(f"uploads/{user_id}/")

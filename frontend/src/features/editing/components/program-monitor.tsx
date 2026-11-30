@@ -99,7 +99,7 @@ export function ProgramMonitor({
     ? getMediaStreamUrl(visualClip.objectKey, accessToken)
     : null;
 
-  // Keep HTML5 <video> synced cleanly to timeline playback state
+  // 1. Sync play/pause, playbackRate, and audio volume only when playback controls or clip change
   React.useEffect(() => {
     const vid = videoRef.current;
     if (!vid || !visualClip) return;
@@ -107,20 +107,41 @@ export function ProgramMonitor({
     vid.muted = isAudioMuted;
     vid.volume = isAudioMuted ? 0 : Math.min(1, Math.max(0, visualClip.volume / 100));
 
+    if (isPlaying) {
+      if (vid.paused) {
+        void vid.play().catch(() => {});
+      }
+    } else if (!vid.paused) {
+      vid.pause();
+    }
+  }, [isPlaying, playbackSpeed, visualClip, isAudioMuted, videoSrc]);
+
+  // 2. Correct playhead drift without spamming vid.play() or seeking before metadata loads
+  React.useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || !visualClip || vid.readyState < 2 || vid.seeking) return;
+
     const targetOffset = Math.max(
       0,
       playheadSec - visualClip.startSec + visualClip.trimInSec
     );
-    if (Math.abs(vid.currentTime - targetOffset) > 0.35) {
+    const driftThreshold = isPlaying ? 0.45 : 0.08;
+    if (Math.abs(vid.currentTime - targetOffset) > driftThreshold) {
       vid.currentTime = targetOffset;
     }
+  }, [playheadSec, isPlaying, visualClip]);
 
-    if (isPlaying) {
-      void vid.play().catch(() => {});
-    } else {
-      vid.pause();
-    }
-  }, [isPlaying, playbackSpeed, playheadSec, visualClip, isAudioMuted]);
+  // 3. Release media buffers on unmount or source teardown to avoid memory leaks
+  React.useEffect(() => {
+    const vid = videoRef.current;
+    return () => {
+      if (vid) {
+        vid.pause();
+        vid.removeAttribute("src");
+        vid.load();
+      }
+    };
+  }, [videoSrc]);
 
   React.useEffect(() => {
     function onFsChange() {

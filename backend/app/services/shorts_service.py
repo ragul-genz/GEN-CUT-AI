@@ -18,12 +18,12 @@ class ShortsGeneratorService:
         max_clips: int = 4,
     ) -> dict[str, Any]:
         dur = max(1.0, float(duration_seconds or 10.0))
-        target_ratio = aspect_ratio if aspect_ratio in ("9:16", "16:9", "1:1") else "9:16"
+        target_ratio = aspect_ratio if aspect_ratio in ("9:16", "16:9", "1:1", "4:5") else "9:16"
         candidates: list[dict[str, Any]] = []
 
-        # 1. Prefer user/STT transcript segments if available
+        # 1. Prefer user/STT transcript segments if available (score all before slicing)
         if transcript_segments:
-            for idx, seg in enumerate(transcript_segments[:max_clips], start=1):
+            for idx, seg in enumerate(transcript_segments, start=1):
                 s_t = max(0.0, float(seg.get("start", 0.0)))
                 e_t = min(dur, max(s_t + 1.0, float(seg.get("end", s_t + 5.0))))
                 energy = self._window_energy(waveform, dur, s_t, e_t)
@@ -41,7 +41,7 @@ class ShortsGeneratorService:
                     }
                 )
         elif speech_segments:
-            for idx, seg in enumerate(speech_segments[:max_clips], start=1):
+            for idx, seg in enumerate(speech_segments, start=1):
                 s_t = max(0.0, float(seg.get("start", 0.0)))
                 e_t = min(dur, max(s_t + 1.0, float(seg.get("end", dur))))
                 # Clamp short length cleanly (up to 45s per short)
@@ -89,7 +89,7 @@ class ShortsGeneratorService:
         return {
             "aspect_ratio": target_ratio,
             "source_duration_seconds": round(dur, 2),
-            "candidates": candidates,
+            "candidates": candidates[:max_clips],
         }
 
     @staticmethod
