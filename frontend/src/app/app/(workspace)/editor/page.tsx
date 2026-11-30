@@ -2,8 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { ArrowUpRight, Scissors } from "lucide-react";
+import { EditorShell } from "@/components/editor/editor-shell";
 import { EmptyState } from "@/components/shared/empty-state";
+import { TimelineWorkspace } from "@/features/editing";
 import { ListToolbar, PaginationBar } from "@/components/shared/list-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,7 +47,7 @@ function toVideoProject(row: BackendProject): VideoProject {
   };
 }
 
-export default function EditorLauncherPage() {
+function EditorLauncherContent() {
   const { accessToken } = useAuth();
   const [query, setQuery] = React.useState("");
   const [ratioFilter, setRatioFilter] = React.useState<RatioFilter>("all");
@@ -181,5 +184,26 @@ export default function EditorLauncherPage() {
         </div>
       )}
     </div>
+  );
+}
+
+function EditorPageRouter() {
+  const searchParams = useSearchParams();
+  const projectId = searchParams.get("projectId");
+  if (projectId) {
+    return (
+      <EditorShell projectId={projectId}>
+        <TimelineWorkspace projectId={projectId} />
+      </EditorShell>
+    );
+  }
+  return <EditorLauncherContent />;
+}
+
+export default function EditorLauncherPage() {
+  return (
+    <React.Suspense fallback={null}>
+      <EditorPageRouter />
+    </React.Suspense>
   );
 }

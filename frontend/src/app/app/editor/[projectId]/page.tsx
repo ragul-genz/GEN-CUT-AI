@@ -1,6 +1,10 @@
 import { EditorShell } from "@/components/editor/editor-shell";
 import { TimelineWorkspace } from "@/features/editing";
 
+export function generateStaticParams() {
+  return [{ projectId: "local" }];
+}
+
 export default async function ProjectEditorPage({
   params,
 }: {

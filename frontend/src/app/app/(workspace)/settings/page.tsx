@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Check } from "lucide-react";
 import { TwoFactorSetupCard } from "@/components/auth/two-factor-setup-card";
+import { DesktopSettingsPanel } from "@/components/desktop/desktop-settings-panel";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
@@ -107,6 +108,8 @@ export default function SettingsPage() {
           </form>
         </CardContent>
       </Card>
+
+      <DesktopSettingsPanel />
 
       <TwoFactorSetupCard />
     </div>

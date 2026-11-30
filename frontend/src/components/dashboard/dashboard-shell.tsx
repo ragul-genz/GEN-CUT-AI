@@ -28,6 +28,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { isAdminRole } from "@/lib/auth/permissions";
 import { BRAND } from "@/lib/constants/brand";
 import { ROUTES } from "@/lib/constants/routes";
+import { isTauriDesktop } from "@/lib/desktop/tauri-bridge";
 
 interface SidebarSection {
   title: string;
@@ -65,6 +66,23 @@ export function DashboardShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, signOut } = useAuth();
   const [mobileOpen, setMobileOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!isTauriDesktop()) return;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/event").then(({ listen }) =>
+      listen<string>("desktop://navigate", (event) => {
+        if (typeof event.payload === "string") {
+          router.push(event.payload);
+        }
+      }).then((fn) => {
+        unlisten = fn;
+      })
+    );
+    return () => {
+      unlisten?.();
+    };
+  }, [router]);
 
   async function handleLogout() {
     await signOut();

@@ -1,6 +1,10 @@
 import { Suspense } from "react";
 import { ReferenceIntelligenceWorkspace } from "@/features/analysis/components/reference-intelligence-workspace";
 
+export function generateStaticParams() {
+  return [{ id: "local" }];
+}
+
 export default async function ProjectAnalysisPage({
   params,
 }: {
