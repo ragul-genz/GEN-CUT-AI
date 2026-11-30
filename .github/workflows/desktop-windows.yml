@@ -56,9 +56,21 @@ jobs:
         working-directory: frontend
         run: npm run build:desktop
 
+      - name: Generate official Tauri Windows icons
+        working-directory: frontend
+        run: npx tauri icon src-tauri/icons/128x128.png
+
       - name: Run Rust Cargo unit tests
         working-directory: frontend/src-tauri
-        run: cargo test --target x86_64-pc-windows-msvc
+        shell: pwsh
+        run: |
+          $env:Path = "C:\ProgramData\chocolatey\bin;$env:Path"
+          cargo test --target x86_64-pc-windows-msvc -- --nocapture 2>&1 | Tee-Object -Variable testOut
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($testOut | Select-Object -Last 25) -join " | "
+            Write-Host "::error::$tail"
+            exit 1
+          }
 
       - name: Build Tauri Windows installer
         working-directory: frontend

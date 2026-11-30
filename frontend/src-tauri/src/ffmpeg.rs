@@ -54,7 +54,7 @@ fn discover_binary(name: &str) -> Option<PathBuf> {
         }
     }
 
-    // 2. Check Windows WinGet Links directory
+    // 2. Check Windows WinGet Links and Chocolatey bin directories
     if cfg!(target_os = "windows") {
         if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
             let winget_bin = PathBuf::from(local_app_data)
@@ -65,6 +65,10 @@ fn discover_binary(name: &str) -> Option<PathBuf> {
             if winget_bin.is_file() {
                 return Some(winget_bin);
             }
+        }
+        let choco_bin = PathBuf::from(r"C:\ProgramData\chocolatey\bin").join(&exe_name);
+        if choco_bin.is_file() {
+            return Some(choco_bin);
         }
     }
 
