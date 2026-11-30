@@ -35,18 +35,29 @@ export const API_ENDPOINTS = {
     media: "/uploads/media",
     mediaFile: "/uploads/media/file",
     analyzeReference: "/uploads/analyze-reference",
+    multipartInit: "/uploads/multipart/init",
+    multipartSession: (sessionId: string) => `/uploads/multipart/${sessionId}`,
+    multipartPartUrl: (sessionId: string, partNumber: number) =>
+      `/uploads/multipart/${sessionId}/part-url?part_number=${partNumber}`,
+    multipartComplete: (sessionId: string) => `/uploads/multipart/${sessionId}/complete`,
+    multipartAbort: (sessionId: string) => `/uploads/multipart/${sessionId}/abort`,
   },
   jobs: {
     list: "/jobs",
     detail: (id: string) => `/jobs/${id}`,
   },
   billing: {
+    plans: "/billing/plans",
     summary: "/billing/summary",
+    transactions: "/billing/transactions",
     checkout: "/billing/checkout",
   },
   admin: {
     metrics: "/admin/metrics",
     users: "/admin/users",
+    billingOverview: "/admin/billing/overview",
+    billingUserCredits: (userId: string) => `/admin/billing/users/${userId}/credits`,
+    billingUserSubscription: (userId: string) => `/admin/billing/users/${userId}/subscription`,
   },
   video: {
     analyze: "/video/analyze",
@@ -99,5 +110,11 @@ export const API_ENDPOINTS = {
     download: (jobId: string, format: "mp4" | "srt" | "vtt" = "mp4") =>
       `/render/${jobId}/download?format=${format}`,
     remove: (jobId: string) => `/render/${jobId}`,
+  },
+  broll: {
+    categories: "/broll/categories",
+    list: "/broll",
+    recommend: "/broll/recommend",
+    favourite: (id: string) => `/broll/${id}/favourite`,
   },
 } as const;

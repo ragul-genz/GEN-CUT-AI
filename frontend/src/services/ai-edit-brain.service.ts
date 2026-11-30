@@ -13,6 +13,12 @@ export const SUPPORTED_AI_BRAIN_COMMANDS = [
   "Find important moments.",
   "Create a professional clean edit.",
   "Suggest background music placement.",
+  "Remove this scene.",
+  "Make this section shorter.",
+  "Add subtitles.",
+  "Change background music.",
+  "Make the opening cinematic.",
+  "Improve transitions.",
 ] as const;
 
 export interface AiBrainCapabilities {

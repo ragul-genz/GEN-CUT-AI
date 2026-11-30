@@ -42,11 +42,11 @@ export default function SettingsPage() {
         <CardContent className="grid gap-4 text-sm sm:grid-cols-3">
           <div>
             <p className="text-xs text-[var(--muted-foreground)]">Name</p>
-            <p className="mt-1 font-medium">{user?.fullName ?? "Alex Rivera"}</p>
+            <p className="mt-1 font-medium">{user?.fullName ?? "Not Signed In"}</p>
           </div>
           <div>
             <p className="text-xs text-[var(--muted-foreground)]">Email</p>
-            <p className="mt-1 font-mono text-xs">{user?.email ?? "creator@genzneuralx.ai"}</p>
+            <p className="mt-1 font-mono text-xs">{user?.email ?? "Sign in required"}</p>
           </div>
           <div>
             <p className="text-xs text-[var(--muted-foreground)]">Role / Plan</p>

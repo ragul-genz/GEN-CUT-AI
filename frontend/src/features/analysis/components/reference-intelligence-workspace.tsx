@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import {
   Activity,
   AlertTriangle,
@@ -21,7 +22,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { ROUTES } from "@/lib/constants/routes";
-import { WORKSPACE_PROJECTS } from "@/lib/data/workspace-data";
 import {
   extractClientVideoMetadata,
   formatDuration,
@@ -36,6 +36,7 @@ import {
 import { projectsService, type BackendProject } from "@/services/projects.service";
 import { uploadsService } from "@/services/uploads.service";
 import { cn } from "@/lib/utils";
+import { AutoEditPipelinePanel } from "./auto-edit-pipeline-panel";
 import { EditingPlanPanel } from "./editing-plan-panel";
 import { RawAnalysisPanel } from "./raw-analysis-panel";
 import { ReferenceAnalysisPanel } from "./reference-analysis-panel";
@@ -62,6 +63,8 @@ interface ReferenceInputItem {
 
 export function ReferenceIntelligenceWorkspace({ projectId }: { projectId: string }) {
   const { accessToken } = useAuth();
+  const searchParams = useSearchParams();
+  const autoStart = searchParams.get("autostart") === "1";
   const rawFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const refFileInputRef = React.useRef<HTMLInputElement | null>(null);
 
@@ -94,8 +97,7 @@ export function ReferenceIntelligenceWorkspace({ projectId }: { projectId: strin
     async function load() {
       if (!accessToken || accessToken === "dev-mock-token") {
         if (!active) return;
-        const seeded = WORKSPACE_PROJECTS.find((p) => p.id === projectId);
-        setSampleFallback(Boolean(seeded));
+        setSampleFallback(false);
         setLoading(false);
         return;
       }
@@ -124,18 +126,24 @@ export function ReferenceIntelligenceWorkspace({ projectId }: { projectId: strin
         setPrompt(savedPrompt);
 
         try {
-          const existing = await analysisService.getAnalysis(projectId, accessToken);
+          const existing = await analysisService.getAnalysisOptional(projectId, accessToken);
           if (!active) return;
-          setReport(existing);
-          setPlanItems(existing.editing_plan);
-          setApprovalNotes(existing.approval_notes ?? "");
-        } catch {
-          // Analysis not yet run — ready for user to trigger
+          if (existing) {
+            setReport(existing);
+            setPlanItems(existing.editing_plan);
+            setApprovalNotes(existing.approval_notes ?? "");
+          }
+        } catch (err) {
+          if (!active) return;
+          setAnalysisError(
+            err instanceof Error
+              ? err.message
+              : "Failed to check existing project analysis."
+          );
         }
       } catch {
         if (!active) return;
-        const seeded = WORKSPACE_PROJECTS.find((p) => p.id === projectId);
-        setSampleFallback(Boolean(seeded));
+        setSampleFallback(false);
       } finally {
         if (active) setLoading(false);
       }
@@ -372,6 +380,26 @@ export function ReferenceIntelligenceWorkspace({ projectId }: { projectId: strin
       {uploadError ? <AuthFormBanner variant="error" message={uploadError} /> : null}
       {analysisError ? <AuthFormBanner variant="error" message={analysisError} /> : null}
       {statusMessage ? <AuthFormBanner variant="success" message={statusMessage} /> : null}
+
+      {project ? (
+        <AutoEditPipelinePanel
+          project={project}
+          accessToken={accessToken}
+          autoStart={autoStart}
+          onAnalysisCompleted={() => {
+            void analysisService
+              .getAnalysisOptional(projectId, accessToken)
+              .then((existing) => {
+                if (existing) {
+                  setReport(existing);
+                  setPlanItems(existing.editing_plan);
+                  setApprovalNotes(existing.approval_notes ?? "");
+                }
+              })
+              .catch(() => {});
+          }}
+        />
+      ) : null}
 
       {/* Inputs: 1. RAW footage, 2. Reference video, 3. Optional editing prompt */}
       <Card>

@@ -270,12 +270,16 @@ class AiEditingBrainService:
 
         base_url = settings.OLLAMA_BASE_URL.rstrip("/")
         prompt = (
-            "You are inspecting sampled video frames for a video editor. "
+            "You are inspecting sampled video frames for a professional video editor. "
             f"User request: {command}. "
+            "Identify the primary subject focal point, scene mood, and B-roll cutaway opportunities. "
             "Return strict JSON ONLY with keys: "
             '{"visual_summary": str, "subject_focus_x_percent": number (0..100), '
+            '"subject_focus_y_percent": number (0..100), '
             '"recommended_aspect_ratio": "16:9"|"9:16"|"1:1"|"4:5", '
-            '"visual_hooks": [str], "observations": [{"frame_index": int, "timestamp_sec": float, "description": str, "interest_score": float (0..1)}]}'
+            '"scene_tags": [str], "visual_hooks": [str], '
+            '"broll_opportunities": [{"timestamp_sec": float, "topic": str, "visual_suggestion": str}], '
+            '"observations": [{"frame_index": int, "timestamp_sec": float, "description": str, "interest_score": float (0..1)}]}'
         )
         images = [f["base64_jpeg"] for f in frames if f.get("base64_jpeg")]
         payload = {
@@ -314,6 +318,10 @@ class AiEditingBrainService:
         requested_aspect_ratio: str | None = None,
         target_duration_sec: int | None = None,
         platform: str | None = None,
+        beat_timestamps: list[float] | None = None,
+        estimated_bpm: float = 0.0,
+        reference_analysis: dict[str, Any] | None = None,
+        project_instructions: dict[str, Any] | None = None,
     ) -> AiModelStructuredPlan:
         base_url = settings.OLLAMA_BASE_URL.rstrip("/")
         dur = max(0.5, round(float(duration_seconds or 10.0), 2))
@@ -351,12 +359,25 @@ class AiEditingBrainService:
                 "silence_intervals": silence_data.get("silence_intervals", [])[:20],
                 "pause_intervals": silence_data.get("pause_intervals", [])[:20],
             },
+            "beat_sync": {
+                "estimated_bpm": estimated_bpm,
+                "beat_timestamps": (beat_timestamps or [])[:30],
+            },
+            "reference_editing_analysis": reference_analysis or {},
+            "project_instructions": project_instructions or {},
             "vision_frame_analysis": vision_summary,
         }
 
         system_prompt = (
-            "You are GEN CUT AI's local Editing Brain. Analyze transcript, scenes, Silero VAD speech/silence, and vision frames "
+            "You are GEN CUT AI's local Editing Brain. Analyze transcript, scene quality scores, duplicate-shot flags, "
+            "Silero VAD speech/silence, audio beat timestamps, reference editing style, and Qwen3-VL vision frames "
             "to output ONLY strict, valid JSON matching the exact schema below. NO markdown prose, NO extra top-level keys, NO shell commands.\n\n"
+            "QUALITY & EDITING RULES:\n"
+            "1. Best-shot & duplicate avoidance: Prefer scenes with higher shot_quality_score and skip is_duplicate=true shots.\n"
+            "2. Dead-air removal: Trim out silence_intervals/pause_intervals >0.4s and keep speech_intervals.\n"
+            "3. Beat sync & reference pacing: Align cut boundaries near beat_timestamps and honor reference_editing_analysis pacing when present.\n"
+            "4. Smart reframe & B-roll: Set suggested_crop focus_x_percent/focus_y_percent from vision_frame_analysis, and emit broll clip suggestions on key topic shifts.\n"
+            "5. Captions: Sync captions to transcript_segments.\n\n"
             "ALLOWLISTED operation_type values ONLY:\n"
             '["remove_silence","extract_highlight","create_short_30s","create_short_60s",'
             '"generate_tamil_captions","generate_english_captions","create_instagram_reel",'
@@ -444,6 +465,7 @@ class AiEditingBrainService:
         primary_object_key: str | None,
         source_duration: float,
         selected_operation_ids: list[str] | None = None,
+        beat_timestamps: list[float] | None = None,
     ) -> dict[str, Any]:
         """
         Compile validated AI operations + clips into an immutable, non-destructive
@@ -483,13 +505,20 @@ class AiEditingBrainService:
             if allowed_op_ids is not None and c.operation_type not in active_op_types and idx > 1:
                 continue
             track_id = track_map.get(c.kind, "trk-main")
+            src_start = round(c.source_start_sec, 2)
             dur = round(max(0.25, c.duration_sec), 2)
+            if c.kind == "main" and beat_timestamps and dur > 0.8:
+                target_end = src_start + dur
+                nearest = min(beat_timestamps, key=lambda b: abs(b - target_end))
+                if abs(nearest - target_end) <= 0.18 and (nearest - src_start) >= 0.4 and nearest <= source_duration:
+                    dur = round(nearest - src_start, 2)
             start_pos = round(c.timeline_start_sec, 2) if c.kind != "main" else round(cursor, 2)
             if c.kind == "main":
                 cursor = round(cursor + dur, 2)
 
             scale_val = int(round(plan.suggested_crop.scale_percent)) if c.kind in ("main", "broll") else 100
             pos_x = round((plan.suggested_crop.focus_x_percent - 50.0) * 1.2, 1) if c.kind == "main" else 0
+            pos_y = round((plan.suggested_crop.focus_y_percent - 50.0) * 1.2, 1) if c.kind == "main" else 0
 
             compiled_clips.append(
                 {
@@ -499,11 +528,11 @@ class AiEditingBrainService:
                     "title": c.title,
                     "objectKey": primary_object_key if c.kind in ("main", "voice") else None,
                     "startSec": start_pos,
-                    "trimInSec": round(c.source_start_sec, 2),
+                    "trimInSec": src_start,
                     "durationSec": dur,
                     "sourceDurationSec": round(max(source_duration, c.source_end_sec), 2),
                     "positionX": pos_x,
-                    "positionY": 0,
+                    "positionY": pos_y,
                     "scale": scale_val,
                     "rotation": 0,
                     "speed": 1,

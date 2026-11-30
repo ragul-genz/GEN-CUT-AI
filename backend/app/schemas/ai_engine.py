@@ -75,7 +75,7 @@ class TranscriptStateResponse(BaseModel):
 
 class ShortsSuggestRequest(BaseModel):
     object_key: str = Field(min_length=5)
-    aspect_ratio: str = Field(default="9:16", pattern="^(9:16|16:9|1:1)$")
+    aspect_ratio: str = Field(default="9:16", pattern="^(9:16|16:9|1:1|4:5)$")
     max_clips: int = Field(default=4, ge=1, le=10)
 
 

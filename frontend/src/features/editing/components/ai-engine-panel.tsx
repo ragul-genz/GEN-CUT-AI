@@ -241,7 +241,7 @@ export function AiEnginePanel({
   const [importContent, setImportContent] = React.useState("");
 
   // Module 6 State
-  const [shortsRatio, setShortsRatio] = React.useState<"9:16" | "16:9" | "1:1">("9:16");
+  const [shortsRatio, setShortsRatio] = React.useState<"9:16" | "16:9" | "1:1" | "4:5">("9:16");
   const [shortCandidates, setShortCandidates] = React.useState<ShortCandidate[]>([]);
   const [loadingShorts, setLoadingShorts] = React.useState(false);
 
@@ -1698,10 +1698,11 @@ export function AiEnginePanel({
             <select
               aria-label="Shorts aspect ratio"
               value={shortsRatio}
-              onChange={(e) => setShortsRatio(e.target.value as "9:16" | "16:9" | "1:1")}
+              onChange={(e) => setShortsRatio(e.target.value as "9:16" | "16:9" | "1:1" | "4:5")}
               className="h-8 rounded border border-slate-800 bg-[#0B0D14] px-2 text-xs text-white"
             >
               <option value="9:16">9:16 Vertical</option>
+              <option value="4:5">4:5 Portrait</option>
               <option value="16:9">16:9 Landscape</option>
               <option value="1:1">1:1 Square</option>
             </select>

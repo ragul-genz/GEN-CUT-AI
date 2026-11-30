@@ -578,6 +578,7 @@ def step9b_analyze_video_task(
             has_audio=bool(meta.get("has_audio", True)),
             audio_out_path=audio_out_path,
             audio_object_key=audio_key,
+            duration_seconds=float(meta.get("duration_seconds") or 0.0),
         )
 
         asyncio.run(
@@ -593,6 +594,8 @@ def step9b_analyze_video_task(
                 waveform=waveform_data,
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_ai_usage(db, job_id=video_id, success=True)))
         return {
             "video_id": video_id,
             "scene_count": len(scenes),
@@ -607,6 +610,8 @@ def step9b_analyze_video_task(
                 error_message=str(exc),
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_ai_usage(db, job_id=video_id, success=False, reason=str(exc))))
         return {"error": str(exc)}
 
 
@@ -767,6 +772,8 @@ def step9c_transcribe_video_task(
                 segments=res["segments"],
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_ai_usage(db, job_id=transcription_id, success=True)))
         return res
     except Exception as exc:
         asyncio.run(
@@ -777,6 +784,8 @@ def step9c_transcribe_video_task(
                 error_message=str(exc),
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_ai_usage(db, job_id=transcription_id, success=False, reason=str(exc))))
         return {"error": str(exc)}
 
 
@@ -837,6 +846,14 @@ def step9d_ai_brain_task(brain_job_id: str, ai_job_id: str | None = None) -> dic
                 "options": (bj.hardware_snapshot or {}).get("request_options", {}),
                 "video_metadata": (va.video_metadata if va else {}) or {},
                 "scenes": (va.scenes if va else []) or [],
+                "waveform": (va.waveform if va else {}) or {},
+                "reference_analysis": (
+                    (proj.reference_asset or {}).get("analysis")
+                    if proj and isinstance(proj.reference_asset, dict)
+                    else {}
+                )
+                or {},
+                "project_instructions": (proj.instructions if proj else {}) or {},
                 "transcript_segments": (
                     (st_job.segments if st_job and st_job.segments else None)
                     or (pt.segments if pt and pt.segments else [])
@@ -1007,6 +1024,10 @@ def step9d_ai_brain_task(brain_job_id: str, ai_job_id: str | None = None) -> dic
             )
         )
 
+        wf_data = ctx.get("waveform") or {}
+        beat_timestamps = list(wf_data.get("beat_timestamps") or [])
+        estimated_bpm = float(wf_data.get("estimated_bpm") or 0.0)
+
         validated_plan = brain.run_qwen_planner_sync(
             text_model=text_model,
             command=ctx["command"],
@@ -1020,6 +1041,10 @@ def step9d_ai_brain_task(brain_job_id: str, ai_job_id: str | None = None) -> dic
             requested_aspect_ratio=req_opts.get("aspect_ratio"),
             target_duration_sec=req_opts.get("target_duration_sec"),
             platform=req_opts.get("platform"),
+            beat_timestamps=beat_timestamps,
+            estimated_bpm=estimated_bpm,
+            reference_analysis=ctx.get("reference_analysis"),
+            project_instructions=ctx.get("project_instructions"),
         )
 
         compiled_timeline = brain.compile_timeline_json(
@@ -1027,6 +1052,7 @@ def step9d_ai_brain_task(brain_job_id: str, ai_job_id: str | None = None) -> dic
             base_timeline=ctx["timeline_state"],
             primary_object_key=obj_key,
             source_duration=dur,
+            beat_timestamps=beat_timestamps,
         )
 
         result_payload = {
@@ -1044,6 +1070,8 @@ def step9d_ai_brain_task(brain_job_id: str, ai_job_id: str | None = None) -> dic
                 ai_result=result_payload,
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_ai_usage(db, job_id=brain_job_id, success=True)))
         return result_payload
     except (LocalModelUnavailableError, InvalidAIOutputError, Exception) as exc:
         asyncio.run(
@@ -1054,6 +1082,8 @@ def step9d_ai_brain_task(brain_job_id: str, ai_job_id: str | None = None) -> dic
                 error_message=str(exc),
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_ai_usage(db, job_id=brain_job_id, success=False, reason=str(exc))))
         return {"error": str(exc)}
 
 
@@ -1313,6 +1343,8 @@ def step9e_render_video_task(self, render_job_id: str, ai_job_id: str | None = N
                 filter_graph_summary=dict(info["filter_graph_summary"]),
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_render_usage(db, render_job_id=render_job_id, success=True)))
         return {"status": "completed", "output_key": mp4_key, **info}
     except Exception as exc:
         cancelled_now = asyncio.run(_is_cancelled())
@@ -1325,6 +1357,8 @@ def step9e_render_video_task(self, render_job_id: str, ai_job_id: str | None = N
                     error_message="Cancelled by user",
                 )
             )
+            from app.services.credit_engine import CreditEngine
+            asyncio.run(_with_session(lambda db: CreditEngine.settle_render_usage(db, render_job_id=render_job_id, success=False, reason="Render cancelled by user")))
             return {"status": "cancelled"}
         asyncio.run(
             _update_render(
@@ -1334,4 +1368,194 @@ def step9e_render_video_task(self, render_job_id: str, ai_job_id: str | None = N
                 error_message=str(exc),
             )
         )
+        from app.services.credit_engine import CreditEngine
+        asyncio.run(_with_session(lambda db: CreditEngine.settle_render_usage(db, render_job_id=render_job_id, success=False, reason=str(exc))))
+        return {"error": str(exc)}
+
+
+@celery_app.task(name="media.process_uploaded_asset")
+def process_uploaded_asset_task(asset_id: str) -> dict[str, Any]:
+    """
+    Post-upload background processing for 2 GB multipart assets:
+    - Preserves original footage intact.
+    - Runs FFprobe metadata extraction.
+    - Generates JPEG thumbnail and 720p H.264/AAC editing proxy.
+    - Updates MediaAsset and linked Project upload status in PostgreSQL.
+    """
+    import subprocess
+    import tempfile
+    from app.models.upload import MediaAsset
+
+    async def _load_asset():
+        async def op(db):
+            row = await db.scalar(select(MediaAsset).where(MediaAsset.id == asset_id))
+            if not row:
+                return None
+            row.processing_status = "processing"
+            await db.commit()
+            return {
+                "id": row.id,
+                "user_id": row.user_id,
+                "project_id": row.project_id,
+                "object_key": row.object_key,
+                "filename": row.filename,
+                "storage_driver": row.storage_driver,
+            }
+        return await _with_session(op)
+
+    asset = asyncio.run(_load_asset())
+    if not asset:
+        return {"error": "MediaAsset not found"}
+
+    storage = StorageService()
+    ffmpeg = FFmpegService()
+
+    async def _mark_failed(err_msg: str):
+        async def op(db):
+            row = await db.scalar(select(MediaAsset).where(MediaAsset.id == asset_id))
+            if row:
+                row.processing_status = "failed"
+                row.processing_error = err_msg[:1000]
+                await db.commit()
+        await _with_session(op)
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="gencut_asset_") as tmpdir:
+            tmp = Path(tmpdir)
+            src_path = storage.ensure_local_copy(asset["object_key"], tmp / asset["filename"])
+            probed = asyncio.run(ffmpeg.probe_media(str(src_path)))
+            if probed is None:
+                asyncio.run(_mark_failed("FFprobe could not read a valid video stream."))
+                return {"error": "Invalid video stream"}
+
+            thumb_local = tmp / f"{asset['id']}.jpg"
+            proxy_local = tmp / f"{asset['id']}_proxy.mp4"
+            thumb_key = f"uploads/{asset['user_id']}/thumbnails/{asset['id']}.jpg"
+            proxy_key = f"uploads/{asset['user_id']}/proxies/{asset['id']}_proxy.mp4"
+
+            seek_sec = min(1.0, max(0.0, probed.duration_seconds * 0.25))
+            subprocess.run(
+                [
+                    ffmpeg.ffmpeg_bin,
+                    "-y",
+                    "-v",
+                    "error",
+                    "-ss",
+                    str(seek_sec),
+                    "-i",
+                    str(src_path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=480:-2",
+                    str(thumb_local),
+                ],
+                check=False,
+                timeout=60,
+            )
+
+            proxy_cmd = [
+                ffmpeg.ffmpeg_bin,
+                "-y",
+                "-v",
+                "error",
+                "-i",
+                str(src_path),
+                "-vf",
+                "scale='min(1280,iw)':-2,format=yuv420p",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "26",
+            ]
+            if probed.has_audio:
+                proxy_cmd.extend(["-c:a", "aac", "-b:a", "128k"])
+            else:
+                proxy_cmd.append("-an")
+            proxy_cmd.append(str(proxy_local))
+            subprocess.run(proxy_cmd, check=False, timeout=300)
+
+            saved_thumb = None
+            saved_proxy = None
+            if thumb_local.is_file() and thumb_local.stat().st_size > 0:
+                storage.upload_derived_object(thumb_local, thumb_key, "image/jpeg")
+                saved_thumb = thumb_key
+            if proxy_local.is_file() and proxy_local.stat().st_size > 0:
+                storage.upload_derived_object(proxy_local, proxy_key, "video/mp4")
+                saved_proxy = proxy_key
+
+            async def _save_ready():
+                async def op(db):
+                    row = await db.scalar(select(MediaAsset).where(MediaAsset.id == asset_id))
+                    if not row:
+                        return
+                    row.duration_seconds = probed.duration_seconds
+                    row.width = probed.width
+                    row.height = probed.height
+                    row.fps = probed.fps
+                    row.codec = probed.codec
+                    row.has_audio = probed.has_audio
+                    row.audio_channels = probed.audio_channels
+                    row.bitrate_kbps = probed.bitrate_kbps
+                    row.thumbnail_key = saved_thumb
+                    row.proxy_key = saved_proxy
+                    row.processing_status = "ready"
+                    row.processing_error = None
+
+                    if row.project_id:
+                        proj = await db.scalar(select(Project).where(Project.id == row.project_id))
+                        if proj:
+                            updated_raws = []
+                            matched = False
+                            for item in proj.raw_assets or []:
+                                entry = dict(item)
+                                if entry.get("object_key") == row.object_key:
+                                    matched = True
+                                    entry.update(
+                                        {
+                                            "duration_seconds": probed.duration_seconds,
+                                            "width": probed.width,
+                                            "height": probed.height,
+                                            "fps": probed.fps,
+                                            "codec": probed.codec,
+                                            "thumbnail_key": saved_thumb,
+                                            "proxy_key": saved_proxy,
+                                            "processing_status": "ready",
+                                        }
+                                    )
+                                updated_raws.append(entry)
+                            if not matched and row.kind == "raw":
+                                updated_raws.append(
+                                    {
+                                        "object_key": row.object_key,
+                                        "filename": row.filename,
+                                        "size_bytes": row.file_size_bytes,
+                                        "duration_seconds": probed.duration_seconds,
+                                        "width": probed.width,
+                                        "height": probed.height,
+                                        "fps": probed.fps,
+                                        "codec": probed.codec,
+                                        "thumbnail_key": saved_thumb,
+                                        "proxy_key": saved_proxy,
+                                        "processing_status": "ready",
+                                    }
+                                )
+                            proj.raw_assets = updated_raws
+                            if proj.status == "draft":
+                                proj.status = "ready"
+                    await db.commit()
+
+                return await _with_session(op)
+
+            asyncio.run(_save_ready())
+            return {
+                "asset_id": asset_id,
+                "processing_status": "ready",
+                "thumbnail_key": saved_thumb,
+                "proxy_key": saved_proxy,
+            }
+    except Exception as exc:
+        asyncio.run(_mark_failed(str(exc)))
         return {"error": str(exc)}

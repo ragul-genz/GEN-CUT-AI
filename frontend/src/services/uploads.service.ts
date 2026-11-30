@@ -1,4 +1,5 @@
 import { env } from "@/lib/env";
+import { MultipartUploadController } from "@/lib/media/multipart-uploader";
 import { apiClient } from "./api-client";
 import { API_ENDPOINTS } from "./endpoints";
 
@@ -29,6 +30,24 @@ export interface UploadedMediaResult {
   metadata: ProbedMediaMetadata | null;
 }
 
+export interface MediaAssetApiItem {
+  object_key: string;
+  filename: string;
+  kind: "raw" | "reference" | string;
+  bytes_written: number;
+  storage_driver: string;
+  storage_path: string;
+  project_id: string | null;
+  project_title: string | null;
+  metadata: ProbedMediaMetadata | null;
+  modified_at: string;
+}
+
+export interface MediaAssetListResponse {
+  items: MediaAssetApiItem[];
+  total: number;
+}
+
 export interface ReferenceAnalysisResult {
   object_key: string;
   aspect_ratio: "16:9" | "9:16" | "1:1" | "4:5";
@@ -56,14 +75,42 @@ export const uploadsService = {
       token: token && token !== "dev-mock-token" ? token : undefined,
     }),
 
+  listMedia: (token?: string | null) =>
+    apiClient.get<MediaAssetListResponse>(API_ENDPOINTS.uploads.media, {
+      token: token && token !== "dev-mock-token" ? token : undefined,
+    }),
+
   uploadMediaFile: ({
     file,
     kind,
     token,
     onProgress,
     signal,
-  }: UploadMediaOptions): Promise<UploadedMediaResult> =>
-    new Promise((resolve, reject) => {
+  }: UploadMediaOptions): Promise<UploadedMediaResult> => {
+    // Automatically use 16 MB concurrent chunked multipart upload for files > 16 MB
+    if (file.size > 16 * 1024 * 1024) {
+      const controller = new MultipartUploadController({
+        file,
+        kind,
+        token,
+        concurrency: 3,
+        onProgress: (ev) => onProgress?.(ev.percent),
+      });
+      if (signal) {
+        signal.addEventListener("abort", () => void controller.cancel(), { once: true });
+      }
+      return controller.start().then((res) => ({
+        object_key: res.object_key,
+        filename: res.filename,
+        content_type: file.type || "video/mp4",
+        bytes_written: res.file_size_bytes,
+        storage_driver: res.storage_driver,
+        kind: res.kind,
+        metadata: res.metadata,
+      }));
+    }
+
+    return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const base = env.apiUrl.replace(/\/+$/, "");
       xhr.open("POST", `${base}${API_ENDPOINTS.uploads.media}?kind=${encodeURIComponent(kind)}`);
@@ -118,7 +165,8 @@ export const uploadsService = {
       const formData = new FormData();
       formData.append("file", file);
       xhr.send(formData);
-    }),
+    });
+  },
 
   deleteMedia: (objectKey: string, token?: string | null) =>
     apiClient.delete<{ deleted: boolean }>(
@@ -132,4 +180,13 @@ export const uploadsService = {
       { object_key: objectKey },
       { token: token && token !== "dev-mock-token" ? token : undefined }
     ),
+
+  getMediaFileUrl: (objectKey: string, token?: string | null) => {
+    const base = env.apiUrl.replace(/\/+$/, "");
+    const params = new URLSearchParams({ object_key: objectKey });
+    if (token && token !== "dev-mock-token") {
+      params.set("token", token);
+    }
+    return `${base}${API_ENDPOINTS.uploads.mediaFile}?${params.toString()}`;
+  },
 };

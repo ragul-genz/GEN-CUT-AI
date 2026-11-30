@@ -82,7 +82,7 @@ export interface ShortCandidate {
   start_sec: number;
   end_sec: number;
   duration_sec: number;
-  aspect_ratio: "9:16" | "16:9" | "1:1";
+  aspect_ratio: "9:16" | "16:9" | "1:1" | "4:5";
   energy_score: number;
   excerpt: string;
   method: string;
@@ -246,7 +246,7 @@ export const aiEngineService = {
     projectId: string,
     payload: {
       object_key: string;
-      aspect_ratio: "9:16" | "16:9" | "1:1";
+      aspect_ratio: "9:16" | "16:9" | "1:1" | "4:5";
       max_clips?: number;
     },
     token?: string | null

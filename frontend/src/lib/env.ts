@@ -9,6 +9,6 @@ export const env = {
   apiUrl: process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1",
   wsUrl: process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8000/ws",
   enableAdminPanel: process.env.NEXT_PUBLIC_ENABLE_ADMIN_PANEL !== "false",
-  enableMockAuth: process.env.NEXT_PUBLIC_ENABLE_MOCK_AUTH !== "false",
+  enableMockAuth: process.env.NEXT_PUBLIC_ENABLE_MOCK_AUTH === "true",
   googleClientId: process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? "",
 } as const;

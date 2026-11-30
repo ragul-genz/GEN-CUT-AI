@@ -160,11 +160,13 @@ class RenderEngineService:
     def resolve_dimensions(aspect_ratio: str, resolution: str) -> tuple[int, int]:
         base = 720 if resolution == "720p" else 2160 if resolution == "4K" else 1080
         if aspect_ratio == "9:16":
-            w = int(round((base * 9 / 16) / 2) * 2)
-            h = 1280 if base == 720 else 3840 if base == 2160 else 1920
             return (720, 1280) if base == 720 else (2160, 3840) if base == 2160 else (1080, 1920)
         if aspect_ratio == "1:1":
             return (base, base)
+        if aspect_ratio == "4:5":
+            w = base
+            h = int(round((base * 5 / 4) / 2) * 2)
+            return (w, h)
         # 16:9
         w = int(round((base * 16 / 9) / 2) * 2)
         return (w, base)
@@ -263,7 +265,7 @@ class RenderEngineService:
                     filter_summary["operations"].append("explicit_crop")
 
                 zoom = max(1.0, float(clip.get("scale", 100.0)) / 100.0)
-                if zoom > 1.02 or aspect_ratio in ("9:16", "1:1"):
+                if zoom > 1.02 or aspect_ratio in ("9:16", "1:1", "4:5"):
                     # Fill target frame then crop cleanly without black bars for vertical/square or zoomed clips
                     sw = int(round((width * zoom) / 2) * 2)
                     sh = int(round((height * zoom) / 2) * 2)
@@ -624,23 +626,49 @@ class RenderEngineService:
         ]
         probe_res = subprocess.run(probe_cmd, capture_output=True, text=True, timeout=15)
         actual_dur = expected_total_dur
+        video_codec: str | None = None
+        audio_codec: str | None = None
+        probed_w, probed_h = 0, 0
         if probe_res.returncode == 0 and probe_res.stdout:
             try:
                 import json
 
                 pdata = json.loads(probe_res.stdout)
                 actual_dur = round(float((pdata.get("format") or {}).get("duration") or expected_total_dur), 2)
+                for stream in pdata.get("streams") or []:
+                    stype = stream.get("codec_type")
+                    cname = stream.get("codec_name")
+                    if stype == "video" and not video_codec and cname:
+                        video_codec = str(cname)
+                        probed_w = int(stream.get("width") or 0)
+                        probed_h = int(stream.get("height") or 0)
+                    elif stype == "audio" and not audio_codec and cname:
+                        audio_codec = str(cname)
             except Exception:
                 pass
+
+        out_bytes = output_mp4_path.stat().st_size
+        filter_summary["video_codec"] = video_codec
+        filter_summary["audio_codec"] = audio_codec
+        filter_summary["quality_checks"] = {
+            "resolution_match": (probed_w == width and probed_h == height),
+            "probed_dimensions": f"{probed_w}x{probed_h}",
+            "video_codec_h264": video_codec == "h264",
+            "audio_codec_aac": audio_codec == "aac",
+            "duration_valid": actual_dur > 0.2,
+            "file_size_valid": out_bytes > 1024,
+        }
 
         if on_progress:
             on_progress(100, "Master MP4 rendered and verified")
 
         return {
-            "output_bytes": output_mp4_path.stat().st_size,
+            "output_bytes": out_bytes,
             "rendered_duration_seconds": actual_dur,
             "output_width": width,
             "output_height": height,
             "fps": fps,
+            "video_codec": video_codec,
+            "audio_codec": audio_codec,
             "filter_graph_summary": filter_summary,
         }

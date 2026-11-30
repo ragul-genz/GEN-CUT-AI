@@ -35,14 +35,21 @@ def _parse_uuid_or_404(value: str, label: str = "Resource") -> None:
         raise HTTPException(status_code=404, detail=f"{label} not found.") from exc
 
 
-def _validate_owned_media_path(object_key: str, user_id: str, allow_audio: bool = False) -> str:
+def _validate_owned_media_path(
+    object_key: str,
+    user_id: str,
+    allow_audio: bool = False,
+    allow_broll: bool = False,
+) -> str:
     clean = object_key.strip()
+    is_owned_upload = clean.startswith(f"uploads/{user_id}/")
+    is_curated_broll = allow_broll and clean.startswith("broll/")
     if (
         not clean
         or "\x00" in clean
         or "\\" in clean
         or ".." in clean.split("/")
-        or not clean.startswith(f"uploads/{user_id}/")
+        or not (is_owned_upload or is_curated_broll)
     ):
         raise HTTPException(status_code=403, detail=f"Unauthorized media path: {object_key}")
     ext = "." + clean.rsplit(".", 1)[-1].lower() if "." in clean else ""
@@ -112,21 +119,40 @@ async def start_professional_render(
     max_src_w, max_src_h = 0, 0
     probed_sources: dict[str, dict[str, Any]] = {}
 
+    has_visual_clip = False
     for clip in payload.clips:
+        # Pre-render validation: timestamps and duration bounds
+        if clip.startSec < 0 or clip.trimInSec < 0 or clip.durationSec < 0.1:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Pre-render check failed: invalid timestamps on clip '{clip.title}' (startSec={clip.startSec}, trimInSec={clip.trimInSec}, durationSec={clip.durationSec}).",
+            )
         if not clip.objectKey:
+            if clip.kind in ("main", "broll"):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Pre-render check failed: visual clip '{clip.title}' is missing a media source reference.",
+                )
             continue
+        if clip.kind in ("main", "broll"):
+            has_visual_clip = True
         is_audio_track = clip.kind in ("music", "voice", "sfx")
-        clean_key = _validate_owned_media_path(clip.objectKey, current_user.user_id, allow_audio=is_audio_track)
+        clean_key = _validate_owned_media_path(
+            clip.objectKey,
+            current_user.user_id,
+            allow_audio=is_audio_track,
+            allow_broll=clip.kind in ("main", "broll"),
+        )
         try:
             local_path = storage.resolve_local_path(clean_key)
         except (FileValidationError, FileNotFoundError) as exc:
-            raise HTTPException(status_code=404, detail=f"Media not found: {clean_key}") from exc
+            raise HTTPException(status_code=404, detail=f"Pre-render check failed: media not found: {clean_key}") from exc
 
         if clean_key not in probed_sources:
             if clip.kind in ("main", "broll"):
                 meta = await ffmpeg.probe_media(str(local_path))
-                if meta is None:
-                    raise HTTPException(status_code=422, detail=f"Unable to probe video clip: {clean_key}")
+                if meta is None or meta.width <= 0 or meta.height <= 0:
+                    raise HTTPException(status_code=422, detail=f"Pre-render check failed: invalid video stream in '{clean_key}'.")
                 max_src_w = max(max_src_w, meta.width)
                 max_src_h = max(max_src_h, meta.height)
                 probed_sources[clean_key] = {
@@ -137,6 +163,20 @@ async def start_professional_render(
                 }
             else:
                 probed_sources[clean_key] = {"has_audio": True}
+
+        if clip.kind in ("main", "broll"):
+            src_dur = float(probed_sources[clean_key].get("duration") or 0)
+            if src_dur > 0 and clip.trimInSec >= src_dur:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Pre-render check failed: trimInSec ({clip.trimInSec}s) exceeds source duration ({src_dur:.2f}s) for '{clip.title}'.",
+                )
+
+    if not has_visual_clip:
+        raise HTTPException(
+            status_code=422,
+            detail="Pre-render check failed: timeline has no valid video clip to render.",
+        )
 
     if payload.resolution == "4K":
         supported_4k, reason_4k = check_4k_support(
@@ -205,9 +245,31 @@ async def start_professional_render(
         timeline_payload=timeline_snapshot,
     )
     db.add(rjob)
-    await db.commit()
-    await db.refresh(rjob)
+    await db.flush()
 
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    est_dur = sum(float(c.durationSec) for c in payload.clips if c.kind in ("main", "broll"))
+    try:
+        await CreditEngine.charge_render_operation(
+            db,
+            user_id=current_user.user_id,
+            project_id=proj.id,
+            render_job_id=rjob.id,
+            resolution=payload.resolution,
+            aspect_ratio=payload.aspect_ratio,
+            fps=payload.fps,
+            duration_seconds=est_dur,
+            idempotency_key=f"render_deduct:{rjob.id}:attempt_1",
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
+
+    await db.refresh(rjob)
     step9e_render_video_task.apply_async(args=[rjob.id, ai_job.id], task_id=task_id)
 
     return RenderStartResponse(
@@ -265,6 +327,15 @@ async def cancel_render_job(
             aj.stage_message = "Cancelled by user"
     await db.commit()
 
+    if row.status == "cancelled":
+        from app.services.credit_engine import CreditEngine
+        await CreditEngine.settle_render_usage(
+            db,
+            render_job_id=row.id,
+            success=False,
+            reason="Cancelled before encoding started",
+        )
+
     return RenderActionResponse(
         job_id=row.id,
         status=row.status,
@@ -298,8 +369,27 @@ async def retry_render_job(
             aj.error_message = None
             aj.stage_message = "Retrying render job..."
             aj.celery_task_id = new_task_id
-    await db.commit()
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    try:
+        await CreditEngine.ensure_render_retry_credits(
+            db,
+            user_id=current_user.user_id,
+            project_id=row.project_id,
+            render_job_id=row.id,
+            resolution=row.resolution,
+            aspect_ratio=row.aspect_ratio,
+            fps=row.fps,
+            duration_seconds=row.rendered_duration_seconds or 0.0,
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
 
+    await db.commit()
     step9e_render_video_task.apply_async(args=[row.id, row.ai_job_id], task_id=new_task_id)
 
     return RenderStartResponse(

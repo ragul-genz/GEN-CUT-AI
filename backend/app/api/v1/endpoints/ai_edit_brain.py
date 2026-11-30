@@ -107,7 +107,30 @@ async def _queue_brain_job(
         hardware_snapshot={**caps, "request_options": options},
     )
     db.add(bj)
-    await db.commit()
+    await db.flush()
+
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    op_type = "ai_editing" if mode == "suggest" else "ai_recommendations"
+    try:
+        await CreditEngine.charge_ai_operation(
+            db,
+            user_id=owner_id,
+            project_id=project.id,
+            job_id=bj.id,
+            operation_type=op_type,
+            model_name=caps.get("selected_text_model"),
+            duration_seconds=0.0,
+            idempotency_key=f"ai_brain:{bj.id}",
+            details={"mode": mode},
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
+
     await db.refresh(bj)
 
     res = step9d_ai_brain_task.delay(bj.id, ai_job.id)

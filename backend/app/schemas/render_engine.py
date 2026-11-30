@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-AllowedRenderAspectRatio = Literal["9:16", "16:9", "1:1"]
+AllowedRenderAspectRatio = Literal["9:16", "16:9", "1:1", "4:5"]
 AllowedRenderResolution = Literal["720p", "1080p", "4K"]
 AllowedClipKind = Literal["main", "broll", "overlay", "text", "captions", "music", "voice", "sfx"]
 AllowedTransition = Literal["None", "Cross Dissolve", "Whip Pan", "J-Cut", "Dip to Black"]
@@ -190,8 +190,19 @@ class RenderJobStatusRead(BaseModel):
     rendered_duration_seconds: float
     output_width: int
     output_height: int
+    video_codec: str | None = None
+    audio_codec: str | None = None
     created_at: datetime
     updated_at: datetime
+
+    @model_validator(mode="after")
+    def hydrate_codecs_from_summary(self) -> "RenderJobStatusRead":
+        summary = self.filter_graph_summary or {}
+        if self.video_codec is None and summary.get("video_codec"):
+            self.video_codec = str(summary["video_codec"])
+        if self.audio_codec is None and summary.get("audio_codec"):
+            self.audio_codec = str(summary["audio_codec"])
+        return self
 
 
 class RenderActionResponse(BaseModel):

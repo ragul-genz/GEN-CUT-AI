@@ -144,6 +144,9 @@ async def register_user(
     await db.commit()
     await db.refresh(user)
 
+    from app.services.credit_engine import CreditEngine
+    await CreditEngine.ensure_user_account(db, user.id, commit=True)
+
     access_token = create_access_token(user.id, user.email, user.role)
     refresh_token = create_refresh_token(user.id)
     verification_token = create_purpose_token(user.email, "email_verification", expires_minutes=60)

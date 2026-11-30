@@ -58,3 +58,23 @@
   --input-bg: #151824;
   --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
+
+/* Premiere Pro / DaVinci Resolve / CapCut Desktop inspired NLE Workspace Theme */
+.nle-workspace {
+  --background: #0b0c10;
+  --foreground: #eef1f6;
+  --surface: #12141b;
+  --surface-subtle: #171a24;
+  --surface-elevated: #1d2130;
+  --muted: #1b1f2d;
+  --muted-foreground: #8f97ad;
+  --border: #232738;
+  --input-bg: #141722;
+  --brand-tint: rgba(75, 77, 255, 0.14);
+  --brand-secondary: #7c5cff;
+  --success: #22c55e;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45);
+  color-scheme: dark;
+}

@@ -1,5 +1,6 @@
 import { Badge } from "@/components/ui/badge";
 import { ClusterSystemStatus, MetricsOverview } from "@/features/analytics";
+import { AdminBillingPanel } from "@/features/analytics/components/admin-billing-panel";
 
 export default function AdminOverviewPage() {
   return (
@@ -19,6 +20,8 @@ export default function AdminOverviewPage() {
       <MetricsOverview dark />
 
       <ClusterSystemStatus />
+
+      <AdminBillingPanel />
     </div>
   );
 }

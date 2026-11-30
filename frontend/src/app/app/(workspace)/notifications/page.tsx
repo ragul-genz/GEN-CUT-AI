@@ -7,25 +7,67 @@ import { ListToolbar, PaginationBar } from "@/components/shared/list-controls";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useAuth } from "@/hooks/use-auth";
 import { useFilteredPagination } from "@/hooks/use-filtered-pagination";
-import {
-  INITIAL_NOTIFICATIONS,
-  type WorkspaceNotification,
-} from "@/lib/data/workspace-data";
+import { aiEngineService } from "@/services/ai-engine.service";
+import { renderEngineService } from "@/services/render-engine.service";
 
-type NotifFilter = "all" | "unread" | WorkspaceNotification["category"];
+interface ActivityNotice {
+  id: string;
+  title: string;
+  detail: string;
+  category: "render" | "ai";
+  timestamp: string;
+  unread: boolean;
+}
+
+type NotifFilter = "all" | "unread" | "render" | "ai";
 
 export default function NotificationsPage() {
-  const [items, setItems] = React.useState<WorkspaceNotification[]>(
-    INITIAL_NOTIFICATIONS
-  );
+  const { accessToken } = useAuth();
+  const isRealSession = Boolean(accessToken && accessToken !== "dev-mock-token");
+
+  const [items, setItems] = React.useState<ActivityNotice[]>([]);
   const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState<NotifFilter>("all");
+
+  React.useEffect(() => {
+    if (!isRealSession || !accessToken) return;
+    let active = true;
+    Promise.all([
+      renderEngineService.listHistory(undefined, accessToken).catch(() => []),
+      aiEngineService.listJobs(undefined, accessToken).catch(() => []),
+    ]).then(([renders, jobs]) => {
+      if (!active) return;
+      const notices: ActivityNotice[] = [
+        ...renders.slice(0, 10).map((r) => ({
+          id: `r-${r.id}`,
+          title: `Render ${r.status.toUpperCase()} (${r.aspect_ratio} ${r.resolution})`,
+          detail: r.error_message || r.stage_message,
+          category: "render" as const,
+          timestamp: new Date(r.updated_at).toLocaleString(),
+          unread: r.status === "failed" || r.status === "completed",
+        })),
+        ...jobs.slice(0, 10).map((j) => ({
+          id: `j-${j.id}`,
+          title: `AI Task ${j.job_type.toUpperCase()} — ${j.status}`,
+          detail: j.error_message || j.stage_message,
+          category: "ai" as const,
+          timestamp: new Date(j.updated_at).toLocaleString(),
+          unread: false,
+        })),
+      ];
+      setItems(notices);
+    });
+    return () => {
+      active = false;
+    };
+  }, [isRealSession, accessToken]);
 
   const unreadCount = items.filter((n) => n.unread).length;
 
   const filterFn = React.useCallback(
-    (item: WorkspaceNotification) => {
+    (item: ActivityNotice) => {
       const filterOk =
         filter === "all"
           ? true
@@ -43,7 +85,7 @@ export default function NotificationsPage() {
 
   const pagination = useFilteredPagination({
     items,
-    pageSize: 4,
+    pageSize: 6,
     filterFn,
   });
 
@@ -51,19 +93,13 @@ export default function NotificationsPage() {
     setItems((prev) => prev.map((n) => ({ ...n, unread: false })));
   }
 
-  function toggleRead(id: string) {
-    setItems((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, unread: !n.unread } : n))
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Notifications</h1>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Notifications</h1>
           <p className="text-sm text-[var(--muted-foreground)]">
-            Render completion alerts, usage notices, and team activity.
+            Live render completion alerts and AI pipeline execution events.
           </p>
         </div>
 
@@ -75,7 +111,7 @@ export default function NotificationsPage() {
           disabled={unreadCount === 0}
         >
           <CheckCheck className="h-4 w-4" />
-          Mark all as read ({unreadCount})
+          Mark all read ({unreadCount})
         </Button>
       </div>
 
@@ -85,37 +121,28 @@ export default function NotificationsPage() {
           setQuery(val);
           pagination.resetPage();
         }}
-        searchPlaceholder="Search notifications..."
+        searchPlaceholder="Search events..."
         filterValue={filter}
         onFilterChange={(val) => {
-          setFilter(val);
+          setFilter(val as NotifFilter);
           pagination.resetPage();
         }}
         filterOptions={[
-          { value: "all", label: "All" },
+          { value: "all", label: "All Events" },
           { value: "unread", label: "Unread" },
           { value: "render", label: "Renders" },
-          { value: "billing", label: "Billing" },
-          { value: "team", label: "Team" },
+          { value: "ai", label: "AI Tasks" },
         ]}
       />
 
       {pagination.totalItems === 0 ? (
         <EmptyState
           icon={Bell}
-          title="No notifications to show"
-          description="You are all caught up, or no alerts matched your filter."
-          action={
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setQuery("");
-                setFilter("all");
-              }}
-            >
-              Show All Notifications
-            </Button>
+          title="No workspace activity alerts"
+          description={
+            isRealSession
+              ? "Run a video analysis, transcription, or render export to see live job events here."
+              : "Sign in to view live job notifications."
           }
         />
       ) : (
@@ -125,32 +152,20 @@ export default function NotificationsPage() {
               {pagination.paginatedItems.map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-wrap items-start justify-between gap-4 py-4 first:pt-0 last:pb-0"
+                  className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                 >
-                  <div className="flex items-start gap-3">
-                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--surface-subtle)] text-[var(--brand-primary)]">
-                      <Bell className="h-4 w-4" />
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline" className="uppercase">
+                        {item.category}
+                      </Badge>
+                      <p className="text-sm font-medium">{item.title}</p>
                     </div>
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm font-semibold">{item.title}</p>
-                        {item.unread ? <Badge>Unread</Badge> : null}
-                      </div>
-                      <p className="text-xs text-[var(--muted-foreground)]">{item.detail}</p>
-                      <p className="font-mono text-[10px] text-[var(--muted-foreground)]">
-                        {item.time}
-                      </p>
-                    </div>
+                    <p className="text-xs text-[var(--muted-foreground)]">{item.detail}</p>
                   </div>
-
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => toggleRead(item.id)}
-                  >
-                    {item.unread ? "Mark read" : "Mark unread"}
-                  </Button>
+                  <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                    {item.timestamp}
+                  </span>
                 </div>
               ))}
             </div>

@@ -45,8 +45,8 @@ export default function HowItWorksPage() {
 
       <div className="flex items-center gap-4">
         <Button asChild size="lg">
-          <Link href={ROUTES.app.editor("demo-project")}>
-            Open Interactive Studio
+          <Link href={ROUTES.app.newProject}>
+            Start AI Video Project
             <ArrowRight className="h-4 w-4" />
           </Link>
         </Button>

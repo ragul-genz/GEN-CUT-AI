@@ -158,7 +158,9 @@ export function NewProjectWizard() {
     }));
   }
 
-  async function handleCreateProject(destination: "editor" | "analysis" = "editor") {
+  async function handleCreateProject(
+    destination: "editor" | "analysis" | "autostart" = "editor"
+  ) {
     setStepError(null);
     if (uploadedRawAssets.length === 0) {
       setStepError("At least one uploaded RAW footage file is required.");
@@ -215,9 +217,11 @@ export function NewProjectWizard() {
       );
 
       router.push(
-        destination === "analysis"
-          ? ROUTES.app.projectAnalysis(created.id)
-          : ROUTES.app.editor(created.id)
+        destination === "autostart"
+          ? `${ROUTES.app.projectAnalysis(created.id)}?autostart=1`
+          : destination === "analysis"
+            ? ROUTES.app.projectAnalysis(created.id)
+            : ROUTES.app.editor(created.id)
       );
     } catch (err) {
       setStepError(
@@ -345,16 +349,32 @@ export function NewProjectWizard() {
           </CardHeader>
           <CardContent className="space-y-6">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[var(--muted-foreground)]">
+                <label className="text-xs font-medium text-[var(--muted-foreground)]">
                 Natural Language Prompt
               </label>
               <textarea
                 rows={4}
                 value={form.prompt}
                 onChange={(e) => setForm((prev) => ({ ...prev, prompt: e.target.value }))}
-                placeholder="e.g., Open with a tight 5-second hook from take 2, trim pauses over 400ms, insert product B-roll during feature walkthrough, and level voice clearly."
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2.5 text-sm focus-visible:border-[var(--brand-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-tint)]"
+                placeholder="Create a professional cinematic travel video. Remove unwanted scenes, use smooth transitions, add Tamil subtitles, synchronize cuts with music and create an engaging final video."
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--input-bg)] px-3.5 py-2.5 text-sm text-[var(--foreground)] focus-visible:border-[var(--brand-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-tint)]"
               />
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {[
+                  "Create a professional cinematic travel video, remove unwanted pauses, add Tamil subtitles, and match smooth transitions.",
+                  "Find the best highlights and create an engaging 30-second vertical Reel with captions.",
+                  "Clean up pauses, normalize voice clarity, and produce a crisp YouTube edit.",
+                ].map((samplePrompt) => (
+                  <button
+                    key={samplePrompt}
+                    type="button"
+                    onClick={() => setForm((prev) => ({ ...prev, prompt: samplePrompt }))}
+                    className="rounded-md border border-[var(--border)] bg-[var(--surface-subtle)] px-2.5 py-1 text-[11px] text-[var(--muted-foreground)] transition-colors hover:border-[var(--brand-primary)] hover:text-[var(--foreground)]"
+                  >
+                    {samplePrompt.slice(0, 56)}...
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -449,6 +469,8 @@ export function NewProjectWizard() {
                   className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm"
                 >
                   <option>Clean Lower-Third Captions (English)</option>
+                  <option>Clean Lower-Third Captions (Tamil)</option>
+                  <option>Auto-Detect Bilingual Captions (EN / TA)</option>
                   <option>Dynamic Shortform Word Highlight</option>
                   <option>Sidecar SRT Track Only</option>
                   <option>No Subtitles</option>
@@ -727,17 +749,26 @@ export function NewProjectWizard() {
               disabled={submitting}
               onClick={() => void handleCreateProject("analysis")}
             >
-              Save & Run Analysis
+              Save &amp; Run Analysis
             </Button>
             <Button
               type="button"
-              variant="gradient"
+              variant="outline"
               size="lg"
               disabled={submitting}
               onClick={() => void handleCreateProject("editor")}
             >
               <Save className="h-4 w-4" />
               {submitting ? "Saving Project..." : "Create & Save Project"}
+            </Button>
+            <Button
+              type="button"
+              variant="gradient"
+              size="lg"
+              disabled={submitting}
+              onClick={() => void handleCreateProject("autostart")}
+            >
+              {submitting ? "Launching AI..." : "Generate My Video"}
             </Button>
           </div>
         )}

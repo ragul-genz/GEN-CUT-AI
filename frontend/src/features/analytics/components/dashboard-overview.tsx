@@ -3,49 +3,93 @@
 import * as React from "react";
 import Link from "next/link";
 import {
+  Activity,
   ArrowRight,
   ArrowUpRight,
-  Bell,
   CheckCircle2,
   Clock,
-  CreditCard,
+  Download,
   Film,
   FolderKanban,
+  Languages,
   PlusSquare,
   Scissors,
-  Zap,
+  Sparkles,
+  UploadCloud,
+  Wand2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { ROUTES } from "@/lib/constants/routes";
-import {
-  EXPORT_HISTORY,
-  INITIAL_NOTIFICATIONS,
-  WORKSPACE_PROJECTS,
-} from "@/lib/data/workspace-data";
 import { aiEngineService, type AiProcessingJob } from "@/services/ai-engine.service";
+import { billingService, type BillingOverview } from "@/services/billing.service";
 import { projectsService, type BackendProject } from "@/services/projects.service";
-import { renderEngineService, type Step9eRenderJobStatus } from "@/services/render-engine.service";
+import {
+  renderEngineService,
+  type Step9eRenderJobStatus,
+} from "@/services/render-engine.service";
 
-const WEEKLY_USAGE = [
-  { day: "Mon", ingest: 24, render: 8 },
-  { day: "Tue", ingest: 38, render: 14 },
-  { day: "Wed", ingest: 18, render: 6 },
-  { day: "Thu", ingest: 46, render: 19 },
-  { day: "Fri", ingest: 32, render: 11 },
-  { day: "Sat", ingest: 16, render: 4 },
-  { day: "Sun", ingest: 12, render: 5 },
-];
+const AI_TOOL_CARDS = [
+  {
+    title: "AI Auto-Edit Pipeline",
+    engine: "Qwen2.5 + Qwen3-VL",
+    description: "Upload footage, describe your cut, and generate an edited timeline automatically.",
+    href: ROUTES.app.newProject,
+    icon: Wand2,
+  },
+  {
+    title: "Scene & Motion Detection",
+    engine: "PySceneDetect + OpenCV",
+    description: "Automatic shot boundaries, thumbnails, motion scoring, and waveform extraction.",
+    href: ROUTES.app.aiTools,
+    icon: Activity,
+  },
+  {
+    title: "English & Tamil Captions",
+    engine: "Faster-Whisper + Silero VAD",
+    description: "Speech transcription, pause/silence trimming, and styled SRT/VTT burn-in.",
+    href: ROUTES.app.aiTools,
+    icon: Languages,
+  },
+  {
+    title: "Manual Timeline & Export",
+    engine: "FFmpeg H.264 / AAC",
+    description: "Multi-track clip trimming, audio mixing, LUT grading, and 9:16 / 16:9 / 1:1 export.",
+    href: ROUTES.app.aiEditor,
+    icon: Scissors,
+  },
+] as const;
+
+function getFirstThumbInfo(project: BackendProject): {
+  filename: string;
+  durationSec: number;
+  clipCount: number;
+} {
+  const assets = Array.isArray(project.raw_assets) ? project.raw_assets : [];
+  const first = (assets[0] ?? {}) as Record<string, unknown>;
+  const filename = String(first.filename ?? first.file_name ?? "Sequence Clip");
+  const totalDur = assets.reduce(
+    (sum, item) => sum + Number((item as Record<string, unknown>).duration_seconds ?? 0),
+    0
+  );
+  return {
+    filename,
+    durationSec: Math.round(totalDur * 10) / 10,
+    clipCount: assets.length,
+  };
+}
 
 export function DashboardOverview() {
   const { user, accessToken } = useAuth();
   const isRealSession = Boolean(accessToken && accessToken !== "dev-mock-token");
 
-  const [realProjects, setRealProjects] = React.useState<BackendProject[] | null>(null);
-  const [realRenders, setRealRenders] = React.useState<Step9eRenderJobStatus[] | null>(null);
-  const [realAiJobs, setRealAiJobs] = React.useState<AiProcessingJob[] | null>(null);
+  const [loadedToken, setLoadedToken] = React.useState<string | null>(null);
+  const [realProjects, setRealProjects] = React.useState<BackendProject[]>([]);
+  const [realRenders, setRealRenders] = React.useState<Step9eRenderJobStatus[]>([]);
+  const [realAiJobs, setRealAiJobs] = React.useState<AiProcessingJob[]>([]);
+  const [billingSummary, setBillingSummary] = React.useState<BillingOverview | null>(null);
 
   React.useEffect(() => {
     if (!isRealSession || !accessToken) return;
@@ -54,85 +98,120 @@ export function DashboardOverview() {
       projectsService.list(accessToken).catch(() => []),
       renderEngineService.listHistory(undefined, accessToken).catch(() => []),
       aiEngineService.listJobs(undefined, accessToken).catch(() => []),
-    ]).then(([projs, renders, jobs]) => {
+      billingService.getSummary(accessToken).catch(() => null),
+    ]).then(([projs, renders, jobs, billing]) => {
       if (!active) return;
       setRealProjects(projs);
       setRealRenders(renders);
       setRealAiJobs(jobs);
+      setBillingSummary(billing);
+      setLoadedToken(accessToken);
     });
     return () => {
       active = false;
     };
   }, [isRealSession, accessToken]);
 
-  const usingRealData = isRealSession && realProjects !== null;
+  const loading = isRealSession && loadedToken !== accessToken;
 
-  const totalProjects = usingRealData ? realProjects.length : WORKSPACE_PROJECTS.length;
-  const completedVideos = usingRealData
-    ? (realRenders?.filter((r) => r.status === "completed").length ?? 0)
-    : WORKSPACE_PROJECTS.filter((p) => p.status === "ready").length;
-  const processingProjects = usingRealData
-    ? (realRenders?.filter((r) => r.status === "queued" || r.status === "processing").length ?? 0) +
-      (realAiJobs?.filter((j) => j.status === "queued" || j.status === "processing").length ?? 0)
-    : WORKSPACE_PROJECTS.filter((p) => p.status === "processing").length;
-  const availableCredits = 114;
-  const totalCredits = 300;
-  const unreadNotifications = INITIAL_NOTIFICATIONS.filter((n) => n.unread).length;
+  async function handleDownloadExport(jobId: string) {
+    if (!isRealSession) return;
+    const blob = await renderEngineService.downloadArtifactBlob(jobId, "mp4", accessToken);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gencut_${jobId.slice(0, 8)}.mp4`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
-  const firstName = user?.fullName?.split(" ")[0] ?? "Creator";
+  const totalProjects = realProjects.length;
+  const completedRenders = realRenders.filter((r) => r.status === "completed");
+  const completedProjects = realProjects.filter(
+    (p) => p.status === "ready" || p.status === "completed"
+  ).length;
+  const processingCount =
+    realRenders.filter((r) => r.status === "queued" || r.status === "processing").length +
+    realAiJobs.filter((j) => j.status === "queued" || j.status === "processing").length;
+  const totalRenderedMinutes =
+    Math.round(
+      (completedRenders.reduce((acc, r) => acc + (r.rendered_duration_seconds || 0), 0) / 60) * 10
+    ) / 10;
+
+  const firstName = user?.fullName?.split(" ")[0] || null;
   const planLabel = (user?.planTier ?? "starter").toUpperCase();
-  const maxDailyUsage = Math.max(...WEEKLY_USAGE.map((d) => d.ingest + d.render));
-  const primaryEditorHref = usingRealData
-    ? realProjects[0]
-      ? ROUTES.app.editor(realProjects[0].id)
-      : ROUTES.app.newProject
-    : ROUTES.app.editor("demo-project");
+  const primaryEditorHref = realProjects[0]
+    ? ROUTES.app.editor(realProjects[0].id)
+    : ROUTES.app.newProject;
 
   return (
-    <div className="space-y-8">
-      {/* 1. Welcome Message + 2. New Project Button */}
-      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-6 shadow-card">
-        <div className="space-y-1">
-          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[var(--brand-primary)]">
-            GEN CUT AI STUDIO • {planLabel} WORKSPACE
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-            Welcome back, {firstName}.
+    <div className="space-y-6">
+      {/* Studio Command Bar */}
+      <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded bg-[var(--brand-tint)] px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#818cf8]">
+              <Sparkles className="h-3 w-3" />
+              AI VIDEO STUDIO
+            </span>
+            <span className="font-mono text-[11px] text-[var(--muted-foreground)]">
+              {planLabel} PLAN
+            </span>
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
+            {firstName ? `${firstName}'s Editing Workstation` : "GEN CUT AI Editing Workstation"}
           </h1>
           <p className="text-sm text-[var(--muted-foreground)]">
-            Every Frame. Perfectly Crafted. Manage your timelines, FFmpeg exports, and credit usage below.
+            Upload raw footage, describe the edit you want, and let AI assemble, caption, and render your cut.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
           <Button asChild variant="outline" size="sm">
-            <Link href={primaryEditorHref}>
-              <Scissors className="h-4 w-4" />
-              Open AI Editor
+            <Link href={ROUTES.app.newProject}>
+              <UploadCloud className="h-4 w-4" />
+              Upload Raw Footage
             </Link>
           </Button>
-          <Button asChild size="lg">
+          <Button asChild variant="outline" size="sm">
+            <Link href={primaryEditorHref}>
+              <Scissors className="h-4 w-4" />
+              Open Manual Editor
+            </Link>
+          </Button>
+          <Button asChild variant="gradient" size="default">
             <Link href={ROUTES.app.newProject}>
               <PlusSquare className="h-4 w-4" />
-              New Project
+              Create New Project
             </Link>
           </Button>
         </div>
       </section>
 
-      {/* 3. Total Projects | 4. Completed Videos | 5. Processing Projects | 6. Available Credits */}
+      {!isRealSession ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          <span>
+            You are viewing an unauthenticated workspace shell. Sign in with your account to upload raw footage, run Qwen &amp; Whisper pipelines, and persist PostgreSQL projects.
+          </span>
+          <Button asChild variant="outline" size="sm">
+            <Link href={ROUTES.auth.login}>Sign In</Link>
+          </Button>
+        </div>
+      ) : null}
+
+      {/* Real Workspace Telemetry Cards */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-              Total Projects
+              Projects
             </CardTitle>
-            <FolderKanban className="h-4 w-4 text-[var(--brand-primary)]" />
+            <FolderKanban className="h-4 w-4 text-[#818cf8]" />
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{totalProjects}</p>
+            <p className="font-mono text-2xl font-semibold">{totalProjects}</p>
             <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-              Active sequences in workspace
+              Persisted sequences in database
             </p>
           </CardContent>
         </Card>
@@ -140,14 +219,14 @@ export function DashboardOverview() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-              Completed Videos
+              Processing Jobs
             </CardTitle>
-            <CheckCircle2 className="h-4 w-4 text-[var(--success)]" />
+            <Clock className="h-4 w-4 text-[#7c5cff]" />
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{completedVideos}</p>
+            <p className="font-mono text-2xl font-semibold">{processingCount}</p>
             <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-              Ready for delivery & export
+              Active Celery / FFmpeg / Qwen tasks
             </p>
           </CardContent>
         </Card>
@@ -155,14 +234,19 @@ export function DashboardOverview() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-xs font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-              Processing Projects
+              Completed Projects
             </CardTitle>
-            <Clock className="h-4 w-4 text-[var(--brand-secondary)]" />
+            <CheckCircle2 className="h-4 w-4 text-emerald-400" />
           </CardHeader>
           <CardContent>
-            <p className="text-2xl font-bold">{processingProjects}</p>
+            <p className="font-mono text-2xl font-semibold">
+              {completedProjects}{" "}
+              <span className="text-xs font-normal text-[var(--muted-foreground)]">
+                ({completedRenders.length} exports)
+              </span>
+            </p>
             <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-              Active Celery / FFmpeg queue
+              Ready for preview &amp; MP4 download
             </p>
           </CardContent>
         </Card>
@@ -172,319 +256,244 @@ export function DashboardOverview() {
             <CardTitle className="text-xs font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
               Available Credits
             </CardTitle>
-            <Zap className="h-4 w-4 text-[var(--brand-primary)]" />
+            <Sparkles className="h-4 w-4 text-[#818cf8]" />
           </CardHeader>
-          <CardContent className="space-y-2">
-            <p className="text-2xl font-bold">
-              {availableCredits}{" "}
+          <CardContent>
+            <p className="font-mono text-lg font-semibold">
+              {billingSummary
+                ? `${billingSummary.balance.available_credits} CREDITS`
+                : `${planLabel} TIER`}{" "}
               <span className="text-xs font-normal text-[var(--muted-foreground)]">
-                / {totalCredits} mins
+                • {totalRenderedMinutes}m rendered
               </span>
             </p>
-            <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-subtle)]">
-              <div
-                className="h-full bg-[var(--brand-primary)]"
-                style={{ width: `${Math.round((availableCredits / totalCredits) * 100)}%` }}
-              />
-            </div>
+            <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+              {billingSummary
+                ? `${billingSummary.subscription.plan_name} plan • ${billingSummary.monthly_credits_used} used this month`
+                : "Sign in to load live credit balance"}
+            </p>
           </CardContent>
         </Card>
       </section>
 
-      {/* 7. Recent Projects & 8. Recent Exports */}
-      <section className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+      {/* Recent Projects & Recent Exports */}
+      <section className="grid gap-6 xl:grid-cols-[1.35fr_0.65fr]">
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <FolderKanban className="h-4 w-4 text-[var(--brand-primary)]" />
+          <CardHeader className="flex flex-row items-center justify-between border-b border-[var(--border)] pb-4">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <FolderKanban className="h-4 w-4 text-[#818cf8]" />
               Recent Projects
             </CardTitle>
             <Link
               href={ROUTES.app.projects}
-              className="inline-flex items-center gap-1 text-xs font-medium text-[var(--brand-primary)] hover:underline"
+              className="inline-flex items-center gap-1 text-xs font-medium text-[#818cf8] hover:underline"
             >
-              All projects <ArrowRight className="h-3 w-3" />
+              View All <ArrowRight className="h-3 w-3" />
             </Link>
           </CardHeader>
-          <CardContent className="divide-y divide-[var(--border)]">
-            {usingRealData ? (
-              realProjects.length > 0 ? (
-                realProjects.slice(0, 3).map((project) => (
+          <CardContent className="pt-4">
+            {loading ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[1, 2].map((n) => (
                   <div
-                    key={project.id}
-                    className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
-                  >
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold">{project.title}</p>
-                      <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                        {project.aspect_ratio} • {project.fps} FPS • {project.export_resolution} •{" "}
-                        {new Date(project.updated_at).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant={
-                          project.status === "ready" || project.status === "completed"
-                            ? "success"
-                            : project.status === "processing"
-                              ? "default"
-                              : "outline"
-                        }
-                      >
-                        {project.status}
-                      </Badge>
-                      <Button asChild variant="outline" size="sm">
-                        <Link href={ROUTES.app.editor(project.id)}>
-                          Edit
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </Link>
-                      </Button>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="py-4 text-xs text-[var(--muted-foreground)]">
-                  No projects created yet. Click New Project to upload video and start editing.
-                </p>
-              )
-            ) : (
-              WORKSPACE_PROJECTS.slice(0, 3).map((project) => (
-                <div
-                  key={project.id}
-                  className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
-                >
-                  <div className="space-y-1">
-                    <p className="text-sm font-semibold">{project.title}</p>
-                    <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                      {project.aspectRatio} • {project.fps} FPS • {project.durationSeconds}s • {project.updatedAt}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <Badge
-                      variant={
-                        project.status === "ready"
-                          ? "success"
-                          : project.status === "processing"
-                            ? "default"
-                            : "outline"
-                      }
+                    key={n}
+                    className="h-36 animate-pulse rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]"
+                  />
+                ))}
+              </div>
+            ) : realProjects.length > 0 ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {realProjects.slice(0, 4).map((project) => {
+                  const thumb = getFirstThumbInfo(project);
+                  return (
+                    <div
+                      key={project.id}
+                      className="flex flex-col justify-between overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)]"
                     >
-                      {project.status}
-                    </Badge>
-                    <Button asChild variant="outline" size="sm">
-                      <Link href={ROUTES.app.editor(project.id)}>
-                        Edit
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </Link>
-                    </Button>
-                  </div>
-                </div>
-              ))
+                      {/* Thumbnail Strip */}
+                      <div className="relative flex h-24 items-center justify-between border-b border-[var(--border)] bg-[#090a0f] px-3.5">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[#232738] bg-[#12141b] text-[#818cf8]">
+                            <Film className="h-4 w-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="truncate font-mono text-[11px] text-slate-300">
+                              {thumb.filename}
+                            </p>
+                            <p className="font-mono text-[10px] text-[var(--muted-foreground)]">
+                              {thumb.clipCount} clip{thumb.clipCount === 1 ? "" : "s"} • {thumb.durationSec}s
+                            </p>
+                          </div>
+                        </div>
+                        <Badge
+                          variant={
+                            project.status === "ready" || project.status === "completed"
+                              ? "success"
+                              : project.status === "processing"
+                                ? "default"
+                                : "outline"
+                          }
+                        >
+                          {project.status}
+                        </Badge>
+                      </div>
+
+                      <div className="space-y-3 p-3.5">
+                        <div>
+                          <p className="truncate text-sm font-semibold">{project.title}</p>
+                          <p className="mt-0.5 font-mono text-[11px] text-[var(--muted-foreground)]">
+                            {project.editing_style} • {project.aspect_ratio} • {project.export_resolution} @ {project.fps} FPS
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <Button asChild variant="gradient" size="sm" className="flex-1">
+                            <Link href={ROUTES.app.projectAnalysis(project.id)}>
+                              <Wand2 className="h-3.5 w-3.5" />
+                              AI Auto-Edit
+                            </Link>
+                          </Button>
+                          <Button asChild variant="outline" size="sm">
+                            <Link href={ROUTES.app.editor(project.id)}>
+                              Manual Editor
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </Link>
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] p-8 text-center">
+                <Film className="h-7 w-7 text-[var(--muted-foreground)]" />
+                <p className="mt-3 text-sm font-medium">No projects in this workspace yet</p>
+                <p className="mt-1 max-w-md text-xs text-[var(--muted-foreground)]">
+                  Upload your raw clips and describe your edit to launch automated scene analysis, transcription, and Qwen timeline assembly.
+                </p>
+                <Button asChild variant="gradient" size="sm" className="mt-4">
+                  <Link href={ROUTES.app.newProject}>
+                    <PlusSquare className="h-4 w-4" />
+                    Create New AI Project
+                  </Link>
+                </Button>
+              </div>
             )}
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Film className="h-4 w-4 text-[var(--brand-primary)]" />
+          <CardHeader className="flex flex-row items-center justify-between border-b border-[var(--border)] pb-4">
+            <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+              <UploadCloud className="h-4 w-4 text-[#818cf8]" />
               Recent Exports
             </CardTitle>
             <Link
               href={ROUTES.app.exports}
-              className="text-xs font-medium text-[var(--brand-primary)] hover:underline"
+              className="text-xs font-medium text-[#818cf8] hover:underline"
             >
-              Export history
+              Export History
             </Link>
           </CardHeader>
-          <CardContent className="space-y-3">
-            {usingRealData ? (
-              realRenders && realRenders.length > 0 ? (
-                realRenders.slice(0, 3).map((job) => (
-                  <div
-                    key={job.id}
-                    className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="truncate font-mono text-xs font-semibold">
-                        Export {job.id.slice(0, 8)}
-                      </p>
-                      <Badge
-                        variant={
-                          job.status === "completed"
-                            ? "success"
-                            : job.status === "failed" || job.status === "cancelled"
-                              ? "danger"
-                              : "default"
-                        }
-                      >
-                        {job.status}
-                      </Badge>
-                    </div>
-                    <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-[var(--muted-foreground)]">
-                      <span>
-                        {job.aspect_ratio} • {job.resolution} @ {job.fps} FPS
-                      </span>
-                      <span>{job.progress}%</span>
-                    </div>
-                  </div>
-                ))
-              ) : (
-                <p className="py-4 text-xs text-[var(--muted-foreground)]">
-                  No MP4 exports rendered yet. Export any sequence from the AI Studio Editor.
-                </p>
-              )
-            ) : (
-              EXPORT_HISTORY.slice(0, 3).map((job) => (
+          <CardContent className="space-y-3 pt-4">
+            {realRenders.length > 0 ? (
+              realRenders.slice(0, 4).map((job) => (
                 <div
                   key={job.id}
                   className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-xs font-semibold">{job.projectTitle}</p>
+                    <p className="truncate font-mono text-xs font-semibold">
+                      Master {job.id.slice(0, 8)}
+                    </p>
                     <Badge
                       variant={
                         job.status === "completed"
                           ? "success"
-                          : job.status === "rendering"
-                            ? "default"
-                            : "danger"
+                          : job.status === "failed" || job.status === "cancelled"
+                            ? "danger"
+                            : "default"
                       }
                     >
                       {job.status}
                     </Badge>
                   </div>
                   <div className="mt-1.5 flex items-center justify-between font-mono text-[11px] text-[var(--muted-foreground)]">
-                    <span>{job.preset}</span>
+                    <span>
+                      {job.aspect_ratio} • {job.resolution} @ {job.fps}fps
+                      {job.video_codec ? ` • ${job.video_codec}` : ""}
+                    </span>
                     <span>{job.progress}%</span>
                   </div>
+                  {job.status === "completed" && job.output_key ? (
+                    <div className="mt-2.5 flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 flex-1 text-[11px]"
+                        onClick={() => void handleDownloadExport(job.id)}
+                      >
+                        <Download className="h-3 w-3" />
+                        Download MP4
+                      </Button>
+                      <Button asChild variant="ghost" size="sm" className="h-7 text-[11px]">
+                        <Link href={ROUTES.app.editor(job.project_id)}>Open</Link>
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               ))
+            ) : (
+              <div className="rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-subtle)] p-6 text-center text-xs text-[var(--muted-foreground)]">
+                No MP4 renders completed yet. Generate an AI video or export from the studio editor.
+              </div>
             )}
           </CardContent>
         </Card>
       </section>
 
-      {/* 9. Usage Chart | 10. Subscription Status | 11. Notifications */}
-      <section className="grid gap-6 lg:grid-cols-3">
-        {/* 9. Usage Chart */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <div>
-              <CardTitle className="text-base">Usage Chart (7 Days)</CardTitle>
-              <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                Ingest vs 4K render minutes
-              </p>
-            </div>
-            <Link
-              href={ROUTES.app.usage}
-              className="text-xs font-medium text-[var(--brand-primary)] hover:underline"
-            >
-              Details
-            </Link>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex h-36 items-end justify-between gap-2 border-b border-[var(--border)] pb-2 pt-4">
-              {WEEKLY_USAGE.map((entry) => {
-                const ingestHeight = Math.round((entry.ingest / maxDailyUsage) * 100);
-                const renderHeight = Math.round((entry.render / maxDailyUsage) * 100);
-                return (
-                  <div
-                    key={entry.day}
-                    className="flex flex-1 flex-col items-center gap-1.5"
-                    title={`${entry.day}: ${entry.ingest}m ingest, ${entry.render}m render`}
-                  >
-                    <div className="flex h-24 w-full items-end justify-center gap-1">
-                      <div
-                        className="w-2.5 rounded-t bg-[#0B0D14] dark:bg-slate-200"
-                        style={{ height: `${Math.max(8, ingestHeight)}%` }}
-                      />
-                      <div
-                        className="w-2.5 rounded-t bg-[var(--brand-primary)]"
-                        style={{ height: `${Math.max(6, renderHeight)}%` }}
-                      />
-                    </div>
-                    <span className="font-mono text-[10px] text-[var(--muted-foreground)]">
-                      {entry.day}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="flex items-center justify-between text-[11px] text-[var(--muted-foreground)]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-xs bg-[#0B0D14]" />
-                Ingest (186m)
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-xs bg-[var(--brand-primary)]" />
-                4K Render (67m)
-              </span>
-            </div>
-          </CardContent>
-        </Card>
+      {/* Quick Access to AI Tools */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold tracking-tight text-[var(--foreground)]">
+            Quick Access — AI Production Engines
+          </h2>
+          <Link
+            href={ROUTES.app.aiTools}
+            className="text-xs font-medium text-[#818cf8] hover:underline"
+          >
+            Open AI Tools Hub
+          </Link>
+        </div>
 
-        {/* 10. Subscription Status */}
-        <Card className="flex flex-col justify-between">
-          <CardHeader className="flex flex-row items-start justify-between">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <CreditCard className="h-4 w-4 text-[var(--brand-primary)]" />
-                Subscription Status
-              </CardTitle>
-              <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                Billing cycle & quota status
-              </p>
-            </div>
-            <Badge variant="success">Active</Badge>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-4">
-              <p className="font-mono text-xs uppercase text-[var(--brand-primary)]">
-                {planLabel} TIER
-              </p>
-              <p className="mt-1 text-lg font-bold">$79 / month</p>
-              <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-                Next renewal: Dec 28, 2026 • Priority FFmpeg queue enabled
-              </p>
-            </div>
-            <Button asChild variant="outline" size="sm" className="w-full">
-              <Link href={ROUTES.app.billing}>Manage Subscription</Link>
-            </Button>
-          </CardContent>
-        </Card>
-
-        {/* 11. Notifications */}
-        <Card className="flex flex-col justify-between">
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Bell className="h-4 w-4 text-[var(--brand-primary)]" />
-              Notifications
-            </CardTitle>
-            <Badge>{unreadNotifications} Unread</Badge>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {INITIAL_NOTIFICATIONS.slice(0, 3).map((item) => (
-              <div
-                key={item.id}
-                className="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-2.5 last:border-0 last:pb-0"
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {AI_TOOL_CARDS.map((tool) => {
+            const Icon = tool.icon;
+            return (
+              <Link
+                key={tool.title}
+                href={tool.href}
+                className="group rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4 transition-colors hover:border-[#4b4dff]/60 hover:bg-[var(--surface-subtle)]"
               >
-                <div className="space-y-0.5">
-                  <p className="text-xs font-semibold">{item.title}</p>
-                  <p className="line-clamp-1 text-[11px] text-[var(--muted-foreground)]">
-                    {item.detail}
-                  </p>
+                <div className="flex items-center justify-between">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-md bg-[var(--brand-tint)] text-[#818cf8]">
+                    <Icon className="h-4 w-4" />
+                  </div>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-[var(--muted-foreground)] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                 </div>
-                {item.unread ? (
-                  <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-[var(--brand-primary)]" />
-                ) : null}
-              </div>
-            ))}
-            <Button asChild variant="outline" size="sm" className="w-full">
-              <Link href={ROUTES.app.notifications}>View All Notifications</Link>
-            </Button>
-          </CardContent>
-        </Card>
+                <p className="mt-3 text-sm font-semibold">{tool.title}</p>
+                <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-[#818cf8]">
+                  {tool.engine}
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-[var(--muted-foreground)]">
+                  {tool.description}
+                </p>
+              </Link>
+            );
+          })}
+        </div>
       </section>
     </div>
   );

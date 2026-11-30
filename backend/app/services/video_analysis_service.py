@@ -255,12 +255,21 @@ class VideoAnalysisEngine:
                 for start, end in scene_list
             ]
 
+        scene_thumbs: list[tuple[int, Path]] = []
         for idx, (start_s, end_s, start_f, end_f) in enumerate(scene_ranges, start=1):
             dur_s = max(0.1, round(end_s - start_s, 2))
             seek_s = min(start_s + min(0.2, dur_s * 0.25), max(0.0, duration_seconds - 0.05))
             thumb_name = f"scene_{idx}.jpg"
             thumb_path = out_dir / thumb_name
             dims = self._capture_frame_jpg(local_path, seek_s, thumb_path, target_width=320)
+            q_metrics = self._score_frame_quality_and_hash(thumb_path) if dims else {
+                "sharpness_score": 0.5,
+                "exposure_score": 0.5,
+                "ahash": "",
+                "shot_quality_score": 0.5,
+            }
+            if dims:
+                scene_thumbs.append((idx - 1, thumb_path))
             scenes.append(
                 {
                     "id": f"scene-{idx}",
@@ -271,11 +280,82 @@ class VideoAnalysisEngine:
                     "start_frame": start_f,
                     "end_frame": end_f,
                     "thumbnail_key": f"{key_prefix}/{thumb_name}" if dims else None,
+                    "sharpness_score": q_metrics["sharpness_score"],
+                    "exposure_score": q_metrics["exposure_score"],
+                    "shot_quality_score": q_metrics["shot_quality_score"],
+                    "is_duplicate": False,
+                    "duplicate_of_scene": None,
+                    "_ahash": q_metrics["ahash"],
                     "detector": f"PySceneDetect ContentDetector(threshold={threshold})",
                 }
             )
 
+        # Duplicate-shot detection via 64-bit perceptual average hash Hamming distance
+        for i in range(len(scenes)):
+            h_i = scenes[i].get("_ahash") or ""
+            if not h_i:
+                continue
+            for j in range(i):
+                h_j = scenes[j].get("_ahash") or ""
+                if not h_j or len(h_i) != len(h_j):
+                    continue
+                dist = sum(1 for a, b in zip(h_i, h_j) if a != b)
+                if dist <= 6:
+                    scenes[i]["is_duplicate"] = True
+                    scenes[i]["duplicate_of_scene"] = scenes[j]["index"]
+                    scenes[i]["shot_quality_score"] = round(scenes[i]["shot_quality_score"] * 0.45, 3)
+                    break
+
+        for sc in scenes:
+            sc.pop("_ahash", None)
+
         return scenes
+
+    @staticmethod
+    def _score_frame_quality_and_hash(img_path: Path) -> dict[str, Any]:
+        """Compute OpenCV Laplacian sharpness, luminance exposure score, and 8x8 perceptual hash."""
+        img = cv2.imread(str(img_path))
+        if img is None:
+            return {"sharpness_score": 0.5, "exposure_score": 0.5, "ahash": "", "shot_quality_score": 0.5}
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        sharpness = min(1.0, round(lap_var / 350.0, 3))
+        mean_luma = float(np.mean(gray))
+        exposure = max(0.0, round(1.0 - abs(mean_luma - 128.0) / 128.0, 3))
+        small = cv2.resize(gray, (8, 8), interpolation=cv2.INTER_AREA)
+        avg_px = float(np.mean(small))
+        ahash = "".join("1" if float(v) >= avg_px else "0" for v in small.flatten())
+        quality = round(0.65 * sharpness + 0.35 * exposure, 3)
+        return {
+            "sharpness_score": sharpness,
+            "exposure_score": exposure,
+            "ahash": ahash,
+            "shot_quality_score": quality,
+        }
+
+    @staticmethod
+    def detect_beats_from_waveform(samples: list[float], duration_seconds: float) -> tuple[list[float], float]:
+        """Identify real audio energy peak/beat timestamps from normalized RMS waveform buckets."""
+        if not samples or duration_seconds <= 0.5 or len(samples) < 6:
+            return [], 0.0
+        arr = np.array(samples, dtype=float)
+        mean_val = float(np.mean(arr))
+        std_val = float(np.std(arr))
+        threshold = max(0.25, mean_val + 0.65 * std_val)
+        step = duration_seconds / len(arr)
+        beats: list[float] = []
+        for idx in range(1, len(arr) - 1):
+            if arr[idx] >= threshold and arr[idx] >= arr[idx - 1] and arr[idx] >= arr[idx + 1]:
+                ts = round((idx + 0.5) * step, 2)
+                if not beats or (ts - beats[-1]) >= 0.32:
+                    beats.append(ts)
+        bpm = 0.0
+        if len(beats) >= 2:
+            intervals = [beats[k] - beats[k - 1] for k in range(1, len(beats)) if 0.25 <= (beats[k] - beats[k - 1]) <= 2.0]
+            if intervals:
+                avg_int = sum(intervals) / len(intervals)
+                bpm = round(min(180.0, max(60.0, 60.0 / avg_int)), 1)
+        return beats[:60], bpm
 
     def extract_audio_and_waveform_sync(
         self,
@@ -285,14 +365,22 @@ class VideoAnalysisEngine:
         audio_out_path: Path,
         audio_object_key: str,
         buckets: int = 120,
+        duration_seconds: float = 0.0,
     ) -> tuple[str | None, dict[str, Any]]:
-        """Extract WAV audio track via FFmpeg and compute normalized RMS waveform data."""
+        """Extract WAV audio track via FFmpeg and compute normalized RMS waveform + beat peaks."""
         if not has_audio:
-            return None, {"samples": [0.0] * buckets, "sample_rate": 4000, "bucket_count": buckets}
+            return None, {"samples": [0.0] * buckets, "sample_rate": 4000, "bucket_count": buckets, "beat_timestamps": [], "estimated_bpm": 0.0}
 
         extracted = self.ffmpeg.extract_audio_track_sync(str(local_path), audio_out_path)
         peaks = self.ffmpeg.extract_waveform_peaks_sync(str(local_path), buckets=buckets)
+        beats, bpm = self.detect_beats_from_waveform(peaks, duration_seconds)
         return (
             audio_object_key if extracted else None,
-            {"samples": peaks, "sample_rate": 4000, "bucket_count": len(peaks)},
+            {
+                "samples": peaks,
+                "sample_rate": 4000,
+                "bucket_count": len(peaks),
+                "beat_timestamps": beats,
+                "estimated_bpm": bpm,
+            },
         )

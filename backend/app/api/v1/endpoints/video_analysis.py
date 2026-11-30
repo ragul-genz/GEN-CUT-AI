@@ -237,7 +237,29 @@ async def analyze_video(
         stage_message="Queued for analysis",
     )
     db.add(record)
-    await db.commit()
+    await db.flush()
+
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    try:
+        await CreditEngine.charge_ai_operation(
+            db,
+            user_id=current_user.user_id,
+            project_id=verified_project_id,
+            job_id=record.id,
+            operation_type="ai_video_analysis",
+            model_name="ffmpeg-opencv-scenedetect",
+            duration_seconds=0.0,
+            idempotency_key=f"video_analysis:{record.id}",
+            details={"object_key": object_key},
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
+
     await db.refresh(record)
     await db.refresh(job)
 

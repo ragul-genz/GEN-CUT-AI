@@ -235,7 +235,30 @@ async def run_project_analysis(
         )
         db.add(record)
 
-    await db.commit()
+    await db.flush()
+
+    from uuid import uuid4
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    try:
+        await CreditEngine.charge_ai_operation(
+            db,
+            user_id=current_user.user_id,
+            project_id=project.id,
+            job_id=record.id,
+            operation_type="ai_recommendations",
+            model_name="qwen2.5:7b" if computed.get("ai_backend_connected") else "ffprobe-heuristic",
+            duration_seconds=0.0,
+            idempotency_key=f"project_analysis:{project.id}:{uuid4().hex}",
+            details={"analysis_mode": computed.get("analysis_mode")},
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
+
     await db.refresh(record)
     return _to_analysis_response(record)
 
@@ -468,7 +491,30 @@ async def queue_timeline_export(
     )
     project.status = "processing"
     db.add(job)
-    await db.commit()
+    await db.flush()
+
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    try:
+        await CreditEngine.charge_render_operation(
+            db,
+            user_id=current_user.user_id,
+            project_id=project.id,
+            render_job_id=job.id,
+            resolution=payload.resolution,
+            aspect_ratio=payload.aspect_ratio,
+            fps=payload.fps,
+            duration_seconds=0.0,
+            idempotency_key=f"timeline_export:{job.id}",
+            details={"format": payload.format},
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
+
     await db.refresh(job)
     return TimelineExportResponse(
         job_id=job.id,

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Download, RotateCcw, Trash2, UploadCloud, XCircle } from "lucide-react";
+import { Download, Play, RotateCcw, Trash2, UploadCloud, X, XCircle } from "lucide-react";
 import { EmptyState } from "@/components/shared/empty-state";
 import { ListToolbar, PaginationBar } from "@/components/shared/list-controls";
 import { LoadingState } from "@/components/shared/loading-state";
@@ -10,7 +10,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { useFilteredPagination } from "@/hooks/use-filtered-pagination";
-import { EXPORT_HISTORY } from "@/lib/data/workspace-data";
 import { aiEngineService, type AiProcessingJob } from "@/services/ai-engine.service";
 import {
   renderEngineService,
@@ -83,6 +82,16 @@ export default function ExportHistoryPage() {
     };
   }, [accessToken, refreshTick]);
 
+  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const [previewLabel, setPreviewLabel] = React.useState<string>("");
+
+  async function previewRenderArtifact(rj: Step9eRenderJobStatus) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    const blob = await renderEngineService.downloadArtifactBlob(rj.id, "mp4", accessToken);
+    setPreviewUrl(URL.createObjectURL(blob));
+    setPreviewLabel(`${rj.aspect_ratio} • ${rj.resolution} @ ${rj.fps} FPS`);
+  }
+
   async function downloadRenderArtifact(jobId: string, format: "mp4" | "srt" | "vtt") {
     const blob = await renderEngineService.downloadArtifactBlob(jobId, format, accessToken);
     const url = URL.createObjectURL(blob);
@@ -94,20 +103,7 @@ export default function ExportHistoryPage() {
   }
 
   const combinedRows: UnifiedJobRow[] = React.useMemo(() => {
-    if (hasLiveSession && liveJobs.length > 0) {
-      return liveJobs;
-    }
-    return EXPORT_HISTORY.map((j) => ({
-      id: j.id,
-      title: j.projectTitle,
-      jobType: "video_render",
-      subtitle: `${j.preset} • ${j.aspectRatio} • ${j.fileSize} • ${j.createdAt}`,
-      status: j.status === "rendering" ? "processing" : j.status,
-      progress: j.progress,
-      outputKey: null,
-      errorMessage: null,
-      isLive: false,
-    }));
+    return hasLiveSession ? liveJobs : [];
   }, [hasLiveSession, liveJobs]);
 
   const filterFn = React.useCallback(
@@ -199,6 +195,10 @@ export default function ExportHistoryPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   {rj.status === "completed" ? (
                     <>
+                      <Button size="sm" variant="gradient" onClick={() => void previewRenderArtifact(rj)}>
+                        <Play className="h-3.5 w-3.5" />
+                        Preview
+                      </Button>
                       <Button size="sm" variant="outline" onClick={() => void downloadRenderArtifact(rj.id, "mp4")}>
                         <Download className="h-3.5 w-3.5" />
                         MP4
@@ -248,6 +248,28 @@ export default function ExportHistoryPage() {
                 </div>
               </div>
             ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {previewUrl ? (
+        <Card className="border-indigo-500/40 bg-[#0B0D14]">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm">Master MP4 Preview ({previewLabel})</CardTitle>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                URL.revokeObjectURL(previewUrl);
+                setPreviewUrl(null);
+              }}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          </CardHeader>
+          <CardContent>
+            <video src={previewUrl} controls autoPlay className="max-h-[420px] w-full rounded-lg bg-black" />
           </CardContent>
         </Card>
       ) : null}

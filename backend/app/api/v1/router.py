@@ -6,6 +6,8 @@ from app.api.v1.endpoints import (
     ai_engine,
     ai_infra,
     auth,
+    billing,
+    broll,
     health,
     jobs,
     projects,
@@ -18,6 +20,8 @@ from app.api.v1.endpoints import (
 api_router = APIRouter()
 api_router.include_router(health.router, prefix="/health", tags=["health"])
 api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
+api_router.include_router(billing.router, prefix="/billing", tags=["billing"])
+api_router.include_router(broll.router, prefix="/broll", tags=["broll"])
 api_router.include_router(uploads.router, prefix="/uploads", tags=["uploads"])
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])
 api_router.include_router(video_analysis.router, prefix="/video", tags=["video-analysis"])

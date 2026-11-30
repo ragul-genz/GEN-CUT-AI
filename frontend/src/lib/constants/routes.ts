@@ -29,6 +29,7 @@ export const ROUTES = {
     aiEditor: "/app/editor",
     editor: (projectId: string) => `/app/editor/${projectId}`,
     templates: "/app/templates",
+    aiTools: "/app/ai-tools",
     brandKit: "/app/brand-kit",
     assets: "/app/assets",
     exports: "/app/exports",

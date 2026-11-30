@@ -19,6 +19,7 @@ export type TransitionType =
 
 export type LeftSidebarCategory =
   | "media"
+  | "broll"
   | "ai_assistant"
   | "captions"
   | "scenes"

@@ -40,7 +40,7 @@ export interface Step9eRenderClipPayload {
 
 export interface Step9eRenderStartPayload {
   project_id: string;
-  aspect_ratio: "9:16" | "16:9" | "1:1";
+  aspect_ratio: "9:16" | "16:9" | "1:1" | "4:5";
   resolution: "720p" | "1080p" | "4K";
   fps: number;
   export_format: "mp4";
@@ -83,6 +83,8 @@ export interface Step9eRenderJobStatus {
   rendered_duration_seconds: number;
   output_width: number;
   output_height: number;
+  video_codec?: string | null;
+  audio_codec?: string | null;
   created_at: string;
   updated_at: string;
 }

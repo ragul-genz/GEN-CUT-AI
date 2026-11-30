@@ -28,6 +28,8 @@ import { uploadsService } from "@/services/uploads.service";
 import { cn } from "@/lib/utils";
 import { STUDIO_ASSET_CATALOG } from "../timeline-utils";
 import type { LeftSidebarCategory, LibraryCatalogItem } from "../types";
+import type { BrollAssetItem } from "@/services/broll.service";
+import { BrollLibraryPanel } from "@/features/assets/components/broll-library-panel";
 
 const SIDEBAR_ITEMS: Array<{
   id: LeftSidebarCategory;
@@ -36,6 +38,7 @@ const SIDEBAR_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "media", label: "Media Library", icon: Film },
+  { id: "broll", label: "B-Roll", icon: Layers },
   { id: "ai_assistant", label: "AI Assistant", ariaLabel: "Sidebar AI Hub", icon: Sparkles },
   { id: "captions", label: "Captions", icon: Captions },
   { id: "scenes", label: "Scenes", icon: Scissors },
@@ -75,6 +78,11 @@ interface LeftAssetBinProps {
   onExportSrt?: () => void;
   onOpenExportModal?: () => void;
   onDownloadLatestRender?: (jobId: string) => void;
+  projectId?: string;
+  defaultAspectRatio?: string;
+  selectedClipTitle?: string | null;
+  onInsertBrollAsset?: (asset: BrollAssetItem, suggestedDurationSec?: number) => void;
+  onReplaceSelectedWithBroll?: (asset: BrollAssetItem) => void;
 }
 
 export function LeftAssetBin({
@@ -98,6 +106,11 @@ export function LeftAssetBin({
   onExportSrt,
   onOpenExportModal,
   onDownloadLatestRender,
+  projectId,
+  defaultAspectRatio = "16:9",
+  selectedClipTitle = null,
+  onInsertBrollAsset,
+  onReplaceSelectedWithBroll,
 }: LeftAssetBinProps) {
   const { accessToken } = useAuth();
   const [category, setCategory] = React.useState<LeftSidebarCategory>("media");
@@ -329,6 +342,18 @@ export function LeftAssetBin({
                 <CatalogRow key={item.id} item={item} onInsert={onInsertCatalogItem} />
               ))}
             </>
+          ) : null}
+
+          {/* 1B. CURATED + AI CONTEXTUAL B-ROLL */}
+          {category === "broll" ? (
+            <BrollLibraryPanel
+              compact
+              projectId={projectId}
+              defaultAspectRatio={defaultAspectRatio}
+              selectedClipTitle={selectedClipTitle}
+              onInsertClip={onInsertBrollAsset}
+              onReplaceSelectedClip={onReplaceSelectedWithBroll}
+            />
           ) : null}
 
           {/* 2. AI ASSISTANT HUB */}

@@ -44,6 +44,7 @@ import {
   timelineService,
   type TimelineRevision,
 } from "@/services/timeline.service";
+import type { BrollAssetItem } from "@/services/broll.service";
 import type { AspectRatio } from "@/types";
 import type { AiSubModule } from "./ai-engine-panel";
 import { LeftAssetBin, type ProjectMediaItem } from "./left-asset-bin";
@@ -525,6 +526,56 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
     setRightTab("inspector");
   }
 
+  function handleInsertBrollAsset(asset: BrollAssetItem, suggestedDurationSec?: number) {
+    const targetTrack = trackIdForKind("broll", doc.tracks);
+    const clipId = `clip-broll-${Date.now()}`;
+    const duration = Math.max(
+      1.0,
+      Math.min(asset.duration_seconds, suggestedDurationSec ?? Math.min(4.0, asset.duration_seconds))
+    );
+    const nextClip = createClipDefaults({
+      id: clipId,
+      trackId: targetTrack,
+      kind: "broll",
+      title: asset.title,
+      objectKey: asset.object_key,
+      startSec: Number(playheadSec.toFixed(2)),
+      trimInSec: 0,
+      durationSec: Number(duration.toFixed(2)),
+      sourceDurationSec: asset.duration_seconds,
+      transitionIn: { type: "Cross Dissolve", durationSec: 0.25 },
+    });
+    applyDocChange((prev) => ({ ...prev, clips: [...prev.clips, nextClip] }), true);
+    setSelectedClipId(clipId);
+    setRightTab("inspector");
+  }
+
+  function handleReplaceSelectedWithBroll(asset: BrollAssetItem) {
+    if (!selectedClipId) {
+      handleInsertBrollAsset(asset);
+      return;
+    }
+    applyDocChange(
+      (prev) => ({
+        ...prev,
+        clips: prev.clips.map((c) =>
+          c.id === selectedClipId
+            ? {
+                ...c,
+                title: asset.title,
+                objectKey: asset.object_key,
+                trimInSec: 0,
+                durationSec: Math.min(c.durationSec, asset.duration_seconds),
+                sourceDurationSec: asset.duration_seconds,
+              }
+            : c
+        ),
+      }),
+      true
+    );
+    setRightTab("inspector");
+  }
+
   function handleInsertCatalogItem(item: LibraryCatalogItem) {
     // Transition or Effect item applies directly to currently selected clip
     if (item.category === "transitions" && item.transitionType) {
@@ -789,7 +840,9 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
 
       if (renderClips.some((c) => (c.kind === "main" || c.kind === "broll") && c.objectKey)) {
         const aspect =
-          doc.settings.aspectRatio === "9:16" || doc.settings.aspectRatio === "1:1"
+          doc.settings.aspectRatio === "9:16" ||
+          doc.settings.aspectRatio === "1:1" ||
+          doc.settings.aspectRatio === "4:5"
             ? doc.settings.aspectRatio
             : "16:9";
         const started = await renderEngineService.start(
@@ -1221,6 +1274,11 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
           onUploadMedia={(item) => setExtraMedia((prev) => [item, ...prev])}
           onInsertCatalogItem={handleInsertCatalogItem}
           onInsertProjectMedia={handleInsertProjectMedia}
+          projectId={projectId}
+          defaultAspectRatio={project?.aspect_ratio ?? "16:9"}
+          selectedClipTitle={doc.clips.find((c) => c.id === selectedClipId)?.title ?? null}
+          onInsertBrollAsset={handleInsertBrollAsset}
+          onReplaceSelectedWithBroll={handleReplaceSelectedWithBroll}
           scenes={scenes}
           transcriptSegments={transcriptSegments}
           captionStyle={captionStyle}

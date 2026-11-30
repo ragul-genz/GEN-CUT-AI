@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/hooks/use-auth";
 import { useFilteredPagination } from "@/hooks/use-filtered-pagination";
 
 interface TeamMember {
@@ -20,20 +21,28 @@ interface TeamMember {
 
 type RoleFilter = "All" | TeamMember["role"];
 
-const INITIAL_MEMBERS: TeamMember[] = [
-  { id: "m1", name: "Alex Rivera", email: "creator@genzneuralx.ai", role: "Owner", status: "Active" },
-  { id: "m2", name: "Maya Lin", email: "maya@genzneuralx.ai", role: "Editor", status: "Active" },
-  { id: "m3", name: "Daniel Park", email: "daniel@genzneuralx.ai", role: "Editor", status: "Active" },
-  { id: "m4", name: "Priya Nair", email: "priya@genzneuralx.ai", role: "Reviewer", status: "Active" },
-  { id: "m5", name: "Samira Khan", email: "samira@agency.io", role: "Reviewer", status: "Invited" },
-];
-
 export default function TeamWorkspacePage() {
-  const [members, setMembers] = React.useState<TeamMember[]>(INITIAL_MEMBERS);
+  const { user } = useAuth();
+  const [invitedMembers, setInvitedMembers] = React.useState<TeamMember[]>([]);
   const [inviteEmail, setInviteEmail] = React.useState("");
   const [inviteRole, setInviteRole] = React.useState<TeamMember["role"]>("Editor");
   const [query, setQuery] = React.useState("");
   const [roleFilter, setRoleFilter] = React.useState<RoleFilter>("All");
+
+  const members = React.useMemo<TeamMember[]>(() => {
+    const ownerRow: TeamMember[] = user?.email
+      ? [
+          {
+            id: user.id || "owner",
+            name: user.fullName || user.email.split("@")[0],
+            email: user.email,
+            role: "Owner",
+            status: "Active",
+          },
+        ]
+      : [];
+    return [...ownerRow, ...invitedMembers];
+  }, [user, invitedMembers]);
 
   const filterFn = React.useCallback(
     (member: TeamMember) => {
@@ -56,7 +65,7 @@ export default function TeamWorkspacePage() {
   function handleInvite(event: React.FormEvent) {
     event.preventDefault();
     if (!inviteEmail.trim()) return;
-    setMembers((prev) => [
+    setInvitedMembers((prev) => [
       {
         id: `m_${Date.now()}`,
         name: inviteEmail.split("@")[0],

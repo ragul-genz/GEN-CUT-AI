@@ -135,7 +135,29 @@ async def start_transcription(
         caption_style=CaptionCustomizationSchema().model_dump(),
     )
     db.add(tr_job)
-    await db.commit()
+    await db.flush()
+
+    from app.services.credit_engine import (
+        CreditEngine,
+        InsufficientCreditsError,
+        raise_insufficient_credits_http,
+    )
+    try:
+        await CreditEngine.charge_ai_operation(
+            db,
+            user_id=current_user.user_id,
+            project_id=verified_project,
+            job_id=tr_job.id,
+            operation_type="ai_captions",
+            model_name=tr_job.model_name,
+            duration_seconds=0.0,
+            idempotency_key=f"transcription:{tr_job.id}",
+            details={"object_key": obj_key, "language": payload.language},
+        )
+    except InsufficientCreditsError as exc:
+        await db.rollback()
+        raise_insufficient_credits_http(exc)
+
     await db.refresh(tr_job)
     await db.refresh(ai_job)
 

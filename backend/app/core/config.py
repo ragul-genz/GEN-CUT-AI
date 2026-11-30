@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     STORAGE_LOCAL_DIR: str = "./media_tmp"
     S3_BUCKET_NAME: str = "gencut-media"
     S3_REGION: str = "us-east-1"
+    R2_ACCOUNT_ID: str = ""
+    R2_ENDPOINT_URL: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET_NAME: str = ""
+    UPLOAD_CHUNK_SIZE_BYTES: int = 16 * 1024 * 1024  # 16 MB
+    MAX_UPLOAD_BYTES: int = 2 * 1024 * 1024 * 1024  # 2 GB
 
     FFMPEG_BINARY: str = "ffmpeg"
     FFPROBE_BINARY: str = "ffprobe"
@@ -54,6 +61,18 @@ class Settings(BaseSettings):
     OPENAI_STT_MODEL: str = "whisper-1"
     STT_PROVIDER: str = "auto"  # auto | openai | faster_whisper | none
     WHISPER_MODEL_SIZE: str = "base"
+
+    # Billing, Credit Metering & Payment Provider Configuration
+    PAYMENT_PROVIDER: str = "none"  # none | razorpay
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    RAZORPAY_WEBHOOK_SECRET: str = ""
+    CREDIT_LOW_THRESHOLD: int = 20
+    FREE_PLAN_MONTHLY_CREDITS: int = 100
+    PRO_PLAN_MONTHLY_CREDITS: int = 1200
+    PRO_PLAN_MONTHLY_PRICE_CENTS: int = 2900
+    BUSINESS_PLAN_MONTHLY_CREDITS: int = 4000
+    BUSINESS_PLAN_MONTHLY_PRICE_CENTS: int = 7900
 
     @field_validator("CORS_ORIGINS", mode="before")
     @classmethod

@@ -11,7 +11,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { useFilteredPagination } from "@/hooks/use-filtered-pagination";
 import { ROUTES } from "@/lib/constants/routes";
-import { WORKSPACE_PROJECTS } from "@/lib/data/workspace-data";
 import { projectsService, type BackendProject } from "@/services/projects.service";
 import type { AspectRatio, ProjectStatus, VideoProject } from "@/types";
 
@@ -51,8 +50,10 @@ export default function EditorLauncherPage() {
   const [ratioFilter, setRatioFilter] = React.useState<RatioFilter>("all");
   const [remoteProjects, setRemoteProjects] = React.useState<VideoProject[]>([]);
 
+  const isRealSession = Boolean(accessToken && accessToken !== "dev-mock-token");
+
   React.useEffect(() => {
-    if (!accessToken || accessToken === "dev-mock-token") return;
+    if (!isRealSession || !accessToken) return;
     let active = true;
     projectsService
       .list(accessToken)
@@ -63,19 +64,11 @@ export default function EditorLauncherPage() {
     return () => {
       active = false;
     };
-  }, [accessToken]);
+  }, [isRealSession, accessToken]);
 
   const combinedProjects = React.useMemo(() => {
-    const seen = new Set<string>();
-    const merged: VideoProject[] = [];
-    for (const item of [...remoteProjects, ...WORKSPACE_PROJECTS]) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [remoteProjects]);
+    return isRealSession ? remoteProjects : [];
+  }, [isRealSession, remoteProjects]);
 
   const filterFn = React.useCallback(
     (project: VideoProject) => {
@@ -103,10 +96,10 @@ export default function EditorLauncherPage() {
             Select a sequence to launch the non-linear studio timeline.
           </p>
         </div>
-        <Button asChild>
-          <Link href={ROUTES.app.editor("demo-project")}>
+        <Button asChild variant="gradient">
+          <Link href={ROUTES.app.newProject}>
             <Scissors className="h-4 w-4" />
-            Launch Active Sequence
+            New AI Project
           </Link>
         </Button>
       </div>

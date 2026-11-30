@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { ReferenceIntelligenceWorkspace } from "@/features/analysis/components/reference-intelligence-workspace";
 
 export default async function ProjectAnalysisPage({
@@ -6,5 +7,9 @@ export default async function ProjectAnalysisPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  return <ReferenceIntelligenceWorkspace projectId={id} />;
+  return (
+    <Suspense fallback={null}>
+      <ReferenceIntelligenceWorkspace projectId={id} />
+    </Suspense>
+  );
 }

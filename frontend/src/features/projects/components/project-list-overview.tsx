@@ -12,7 +12,6 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { useFilteredPagination } from "@/hooks/use-filtered-pagination";
 import { ROUTES } from "@/lib/constants/routes";
-import { WORKSPACE_PROJECTS } from "@/lib/data/workspace-data";
 import { projectsService, type BackendProject } from "@/services/projects.service";
 import type { ProjectStatus, VideoProject } from "@/types";
 
@@ -58,8 +57,10 @@ export function ProjectListOverview() {
   const [remoteProjects, setRemoteProjects] = React.useState<VideoProject[]>([]);
   const [refreshTick, setRefreshTick] = React.useState(0);
 
+  const isRealSession = Boolean(accessToken && accessToken !== "dev-mock-token");
+
   React.useEffect(() => {
-    if (!accessToken || accessToken === "dev-mock-token") return;
+    if (!isRealSession || !accessToken) return;
     let active = true;
     projectsService
       .list(accessToken)
@@ -68,25 +69,15 @@ export function ProjectListOverview() {
           setRemoteProjects(rows.map(mapBackendProject));
         }
       })
-      .catch(() => {
-        // Keep seeded workspace projects available if backend is unreachable
-      });
+      .catch(() => {});
     return () => {
       active = false;
     };
-  }, [accessToken, refreshTick]);
+  }, [isRealSession, accessToken, refreshTick]);
 
   const combinedProjects = React.useMemo(() => {
-    const seen = new Set<string>();
-    const merged: VideoProject[] = [];
-    for (const item of [...remoteProjects, ...WORKSPACE_PROJECTS]) {
-      if (!seen.has(item.id)) {
-        seen.add(item.id);
-        merged.push(item);
-      }
-    }
-    return merged;
-  }, [remoteProjects]);
+    return isRealSession ? remoteProjects : [];
+  }, [isRealSession, remoteProjects]);
 
   const filterFn = React.useCallback(
     (project: VideoProject) => {
@@ -208,14 +199,14 @@ export function ProjectListOverview() {
                     <span>{project.durationSeconds}s</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Button asChild size="sm" variant="ghost">
+                    <Button asChild size="sm" variant="gradient">
                       <Link href={ROUTES.app.projectAnalysis(project.id)}>
-                        Analysis
+                        AI Auto-Edit
                       </Link>
                     </Button>
                     <Button asChild size="sm" variant="outline">
                       <Link href={ROUTES.app.editor(project.id)}>
-                        Open Studio
+                        Manual Studio
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </Link>
                     </Button>
