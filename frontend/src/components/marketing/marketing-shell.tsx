@@ -2,12 +2,13 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, Menu, X } from "lucide-react";
 import { BrandLogo } from "@/components/shared/brand-logo";
 import { Button } from "@/components/ui/button";
 import { BRAND } from "@/lib/constants/brand";
 import { ROUTES } from "@/lib/constants/routes";
+import { isTauriDesktop } from "@/lib/desktop/tauri-bridge";
 import { cn } from "@/lib/utils";
 
 const HEADER_NAV = [
@@ -21,7 +22,26 @@ const HEADER_NAV = [
 
 export function MarketingShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const isDesktopBuild = process.env.NEXT_PUBLIC_DESKTOP_MODE === "true";
+
+  React.useEffect(() => {
+    if (isDesktopBuild || isTauriDesktop()) {
+      router.replace("/app/editor?projectId=local");
+    }
+  }, [isDesktopBuild, router]);
+
+  if (isDesktopBuild) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#090A0F] text-slate-200">
+        <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#818CF8]">
+          {BRAND.company} • {BRAND.name}
+        </p>
+        <p className="mt-2 text-sm text-slate-400">Launching Desktop Studio Editor...</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-[var(--background)]">

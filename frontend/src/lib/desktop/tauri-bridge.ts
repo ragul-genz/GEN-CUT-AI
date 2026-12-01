@@ -63,6 +63,12 @@ export function isTauriDesktop(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+export async function toDesktopMediaUrl(filePath: string): Promise<string> {
+  if (!isTauriDesktop()) return filePath;
+  const { convertFileSrc } = await import("@tauri-apps/api/core");
+  return convertFileSrc(filePath);
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (!isTauriDesktop()) {
     throw new Error("Tauri desktop runtime is not active in web browser mode.");

@@ -30,6 +30,7 @@ import { STUDIO_ASSET_CATALOG } from "../timeline-utils";
 import type { LeftSidebarCategory, LibraryCatalogItem } from "../types";
 import type { BrollAssetItem } from "@/services/broll.service";
 import { BrollLibraryPanel } from "@/features/assets/components/broll-library-panel";
+import { desktopBridge, isTauriDesktop } from "@/lib/desktop/tauri-bridge";
 
 const SIDEBAR_ITEMS: Array<{
   id: LeftSidebarCategory;
@@ -176,6 +177,31 @@ export function LeftAssetBin({
     }
   }
 
+  async function handleNativeDesktopImport() {
+    setUploadErr(null);
+    setUploading(true);
+    try {
+      const selected = await desktopBridge.pickMediaFiles("video", true);
+      for (const filePath of selected) {
+        const filename = filePath.split(/[/\\]/).pop() ?? filePath;
+        const probed = await desktopBridge.probeLocalMedia(filePath).catch(() => null);
+        const item: ProjectMediaItem = {
+          filename,
+          objectKey: filePath,
+          durationSec: Math.max(1.5, probed?.duration_seconds ?? 5),
+          width: probed?.width,
+          height: probed?.height,
+        };
+        onUploadMedia?.(item);
+        onInsertProjectMedia(item);
+      }
+    } catch (e) {
+      setUploadErr(e instanceof Error ? e.message : "Local media import failed.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function handleSelectCategory(next: LeftSidebarCategory) {
     setCategory(next);
     if (next === "ai_assistant") {
@@ -235,7 +261,13 @@ export function LeftAssetBin({
               <button
                 type="button"
                 disabled={uploading}
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => {
+                  if (isTauriDesktop()) {
+                    void handleNativeDesktopImport();
+                  } else {
+                    fileInputRef.current?.click();
+                  }
+                }}
                 className="inline-flex items-center gap-1 rounded border border-slate-700 bg-white/5 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-white/10 disabled:opacity-50"
               >
                 <UploadCloud className="h-3 w-3" />

@@ -33,6 +33,17 @@ export interface TimelineExportResponse {
 }
 
 export function getMediaStreamUrl(objectKey: string, token?: string | null): string {
+  const isLocalAbsolute = /^[A-Za-z]:[\\/]/.test(objectKey) || objectKey.startsWith("/");
+  if (isLocalAbsolute && typeof window !== "undefined") {
+    const tauriInternals = (
+      window as unknown as {
+        __TAURI_INTERNALS__?: { convertFileSrc?: (path: string, protocol?: string) => string };
+      }
+    ).__TAURI_INTERNALS__;
+    if (tauriInternals?.convertFileSrc) {
+      return tauriInternals.convertFileSrc(objectKey, "asset");
+    }
+  }
   const params = new URLSearchParams({ object_key: objectKey });
   if (token && token !== "dev-mock-token") {
     params.set("token", token);

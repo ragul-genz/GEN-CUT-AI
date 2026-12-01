@@ -2,12 +2,14 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ROUTES } from "@/lib/constants/routes";
 import { hasPermission, type Permission } from "@/lib/auth/permissions";
 import { hasRequiredRole } from "@/lib/auth/session";
+import { isTauriDesktop } from "@/lib/desktop/tauri-bridge";
 import { useAuth } from "@/hooks/use-auth";
 import type { UserRole } from "@/types";
 
@@ -26,9 +28,17 @@ export function RoleGuard({
   children,
 }: RoleGuardProps) {
   const { user, isAuthenticated, isLoading } = useAuth();
+  const pathname = usePathname();
+  const isLocalDesktopRoute =
+    isTauriDesktop() &&
+    (pathname.startsWith("/app/editor") || pathname.startsWith("/app/settings"));
 
   if (isLoading) {
     return null;
+  }
+
+  if (!isAuthenticated && isLocalDesktopRoute) {
+    return <>{children}</>;
   }
 
   if (!isAuthenticated) {
