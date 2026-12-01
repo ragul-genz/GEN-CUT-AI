@@ -163,7 +163,16 @@ const TimelineLanes = React.memo(function TimelineLanes({
                   style={{
                     left: `${leftPx}px`,
                     width: `${widthPx}px`,
-                    backgroundColor: `${track.accentColor}38`,
+                    backgroundColor:
+                      clip.kind === "main"
+                        ? "#1E3A5F"
+                        : clip.kind === "broll"
+                        ? "#164E63"
+                        : clip.kind === "voice" || clip.kind === "music" || clip.kind === "sfx"
+                        ? "#064E3B"
+                        : clip.kind === "captions" || clip.kind === "text"
+                        ? "#78350F"
+                        : `${track.accentColor}44`,
                     borderLeftColor: track.accentColor,
                     borderLeftWidth: "3px",
                   }}

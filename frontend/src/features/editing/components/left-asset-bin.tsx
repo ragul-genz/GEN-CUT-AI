@@ -339,30 +339,37 @@ export function LeftAssetBin({
             <>
               {(mediaSubFilter === "all" || mediaSubFilter === "uploads") && (
                 filteredMedia.length > 0 ? (
-                  filteredMedia.map((media, idx) => (
-                    <div
-                      key={`${media.filename}-${idx}`}
-                      className="flex items-center justify-between gap-2 rounded-md border border-slate-800 bg-[#151824] p-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-[11px] font-medium text-slate-100">
-                          {media.filename}
-                        </p>
-                        <p className="font-mono text-[10px] text-slate-400">
-                          {media.width ? `${media.width}×${media.height} • ` : ""}
-                          {media.durationSec.toFixed(1)}s
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Insert ${media.filename} to timeline`}
-                        onClick={() => onInsertProjectMedia(media)}
-                        className="shrink-0 rounded bg-[var(--brand-primary)]/20 p-1 text-indigo-300 hover:bg-[var(--brand-primary)] hover:text-white"
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {filteredMedia.map((media, idx) => (
+                      <div
+                        key={`${media.filename}-${idx}`}
+                        className="group relative flex flex-col justify-between overflow-hidden rounded-md border border-slate-800/90 bg-[#1B1D27] transition-colors hover:border-[var(--brand-primary)]"
                       >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))
+                        <div className="relative flex aspect-video w-full items-center justify-center bg-[#0C0D12]">
+                          <Film className="h-5 w-5 text-slate-600" />
+                          <span className="absolute right-1 bottom-1 rounded bg-black/75 px-1 py-0.5 font-mono text-[9px] text-slate-200">
+                            {media.durationSec.toFixed(1)}s
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Insert ${media.filename} to timeline`}
+                            onClick={() => onInsertProjectMedia(media)}
+                            className="absolute top-1 right-1 rounded bg-[var(--brand-primary)] p-1 text-white opacity-90 shadow hover:opacity-100"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="p-1.5">
+                          <p className="truncate font-mono text-[10px] font-medium text-slate-100">
+                            {media.filename}
+                          </p>
+                          <p className="font-mono text-[9px] text-slate-400">
+                            {media.width ? `${media.width}×${media.height}` : "Media clip"}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 ) : (
                   <div className="rounded-md border border-dashed border-slate-800 p-4 text-center text-[11px] text-slate-500">
                     No project clips yet. Click Import above.

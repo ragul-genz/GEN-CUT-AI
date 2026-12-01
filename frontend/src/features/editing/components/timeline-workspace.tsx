@@ -1242,23 +1242,24 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      {/* TOP TOOLBAR */}
+      {/* TOP STUDIO MENU & WORKSPACE BAR (CapCut / Premiere Pro Style) */}
       <header
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2"
+        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
         style={{
-          backgroundColor: "var(--studio-panel)",
+          backgroundColor: "#14151C",
           borderColor: "var(--studio-border)",
         }}
       >
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Link
             href={ROUTES.app.projects}
-            className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium text-slate-300 hover:bg-white/5 hover:text-white"
+            className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-white/5 hover:text-white"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Projects
           </Link>
-          <BrandMark surface="dark" size={22} />
+          <span className="h-4 w-px bg-slate-800" aria-hidden="true" />
+          <BrandMark surface="dark" size={20} />
 
           <input
             aria-label="Project name"
@@ -1272,19 +1273,52 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
                 false
               )
             }
-            className="h-7 w-40 rounded border border-slate-800 bg-[#0B0D14] px-2 text-xs font-semibold text-white focus:border-[var(--brand-primary)] focus:outline-none sm:w-52"
+            className="h-7 w-36 rounded border border-transparent bg-transparent px-2 text-xs font-semibold text-white hover:border-slate-700 focus:border-[var(--brand-primary)] focus:bg-[#0B0D14] focus:outline-none sm:w-48"
           />
 
           <Badge
             variant={saveState === "saved" ? "success" : saveState === "error" ? "danger" : "outline"}
-            className="hidden border-slate-700 font-mono text-[10px] sm:inline-flex"
+            className="hidden border-slate-700/80 bg-[#0D0E14] font-mono text-[10px] sm:inline-flex"
           >
-            {studioLoading ? "Loading studio..." : saveNote}
+            {studioLoading ? "Loading..." : saveNote}
           </Badge>
         </div>
 
-        {/* Center/Right Top Actions: Undo, Redo, Save, Preview, Export, Settings, Shortcuts */}
+        {/* Center Workspace Switcher (CapCut / DaVinci Style) */}
+        <div className="hidden items-center gap-1 rounded-md border border-slate-800/90 bg-[#0D0E14] p-0.5 xl:flex">
+          {(
+            [
+              { id: "inspector", label: "Edit & Inspector" },
+              { id: "assistant", label: "AI Copilot" },
+              { id: "ai_engine", label: "AI Pipeline" },
+              { id: "history", label: "Versions" },
+            ] as const
+          ).map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              onClick={() => setRightTab(mode.id)}
+              className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                rightTab === mode.id
+                  ? "bg-[var(--brand-primary)] text-white"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {mode.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Right Top Actions: Aspect Pill, Undo, Redo, Save, Preview, Export, Settings, Shortcuts */}
         <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setShowSettingsModal(true)}
+            title="Sequence aspect ratio & resolution"
+            className="hidden rounded border border-slate-700/80 bg-[#0D0E14] px-2 py-1 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-500 sm:inline-flex"
+          >
+            {doc.settings.aspectRatio} • {doc.settings.resolution}
+          </button>
           <Button
             type="button"
             variant="ghost"
@@ -1391,8 +1425,8 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
         </div>
       ) : null}
 
-      {/* MAIN STUDIO WORKSPACE (Responsive Tablet & Desktop Grid) */}
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[250px_1fr] lg:grid-cols-[290px_1fr_320px] lg:overflow-hidden">
+      {/* MAIN STUDIO WORKSPACE (Responsive CapCut / Premiere Pro 3-Pane Grid) */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[270px_1fr] lg:grid-cols-[320px_1fr_320px] lg:overflow-hidden">
         <LeftAssetBin
           projectMedia={projectMediaList}
           onUploadMedia={(item) => setExtraMedia((prev) => [item, ...prev])}
