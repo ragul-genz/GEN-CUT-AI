@@ -1242,15 +1242,15 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      {/* TOP STUDIO MENU & WORKSPACE BAR (CapCut / Premiere Pro Style) */}
+      {/* TOP STUDIO MENU & WORKSPACE BAR (Single-Row CapCut / Premiere Pro Style) */}
       <header
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-3"
         style={{
           backgroundColor: "#14151C",
           borderColor: "var(--studio-border)",
         }}
       >
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Link
             href={ROUTES.app.projects}
             className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-white/5 hover:text-white"
@@ -1273,19 +1273,19 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
                 false
               )
             }
-            className="h-7 w-36 rounded border border-transparent bg-transparent px-2 text-xs font-semibold text-white hover:border-slate-700 focus:border-[var(--brand-primary)] focus:bg-[#0B0D14] focus:outline-none sm:w-48"
+            className="h-7 w-32 rounded border border-transparent bg-transparent px-2 text-xs font-semibold text-white hover:border-slate-700 focus:border-cyan-400 focus:bg-[#0B0D14] focus:outline-none sm:w-44"
           />
 
           <Badge
             variant={saveState === "saved" ? "success" : saveState === "error" ? "danger" : "outline"}
-            className="hidden border-slate-700/80 bg-[#0D0E14] font-mono text-[10px] sm:inline-flex"
+            className="hidden border-slate-700/80 bg-[#0D0E14] font-mono text-[10px] md:inline-flex"
           >
             {studioLoading ? "Loading..." : saveNote}
           </Badge>
         </div>
 
         {/* Center Workspace Switcher (CapCut / DaVinci Style) */}
-        <div className="hidden items-center gap-1 rounded-md border border-slate-800/90 bg-[#0D0E14] p-0.5 xl:flex">
+        <div className="hidden items-center gap-1 rounded-md border border-slate-800/90 bg-[#0D0E14] p-0.5 lg:flex">
           {(
             [
               { id: "inspector", label: "Edit & Inspector" },
@@ -1300,7 +1300,7 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
               onClick={() => setRightTab(mode.id)}
               className={`rounded px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 rightTab === mode.id
-                  ? "bg-[var(--brand-primary)] text-white"
+                  ? "bg-gradient-to-r from-cyan-500 to-indigo-500 text-white shadow-sm"
                   : "text-slate-400 hover:text-white"
               }`}
             >
@@ -1310,12 +1310,12 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
         </div>
 
         {/* Right Top Actions: Aspect Pill, Undo, Redo, Save, Preview, Export, Settings, Shortcuts */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => setShowSettingsModal(true)}
             title="Sequence aspect ratio & resolution"
-            className="hidden rounded border border-slate-700/80 bg-[#0D0E14] px-2 py-1 font-mono text-[10px] font-semibold text-slate-200 hover:border-slate-500 sm:inline-flex"
+            className="hidden rounded border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 font-mono text-[10px] font-semibold text-cyan-200 hover:border-cyan-400 xl:inline-flex"
           >
             {doc.settings.aspectRatio} • {doc.settings.resolution}
           </button>
@@ -1371,7 +1371,7 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
             variant="gradient"
             size="sm"
             onClick={() => setShowExportModal(true)}
-            className="h-8 px-3 text-xs"
+            className="h-7 bg-gradient-to-r from-cyan-500 to-indigo-500 px-3 text-xs font-semibold text-white shadow-sm hover:opacity-95"
           >
             <Download className="h-3.5 w-3.5" />
             Export

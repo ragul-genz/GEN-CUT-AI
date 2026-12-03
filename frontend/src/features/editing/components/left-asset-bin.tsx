@@ -377,9 +377,46 @@ export function LeftAssetBin({
                 )
               )}
 
-              {mediaSupplementalCatalog.map((item) => (
-                <CatalogRow key={item.id} item={item} onInsert={onInsertCatalogItem} />
-              ))}
+              {mediaSupplementalCatalog.length > 0 ? (
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  {mediaSupplementalCatalog.map((item) => {
+                    const accentBg =
+                      item.category === "broll"
+                        ? "from-cyan-950/80 to-slate-900 border-cyan-500/30"
+                        : item.category === "text"
+                        ? "from-amber-950/80 to-slate-900 border-amber-500/30"
+                        : "from-violet-950/80 to-slate-900 border-violet-500/30";
+                    return (
+                      <div
+                        key={item.id}
+                        className={`group relative flex flex-col justify-between overflow-hidden rounded-md border bg-gradient-to-br p-2 transition-colors hover:border-white/50 ${accentBg}`}
+                      >
+                        <div className="flex items-start justify-between gap-1">
+                          <span className="rounded bg-black/40 px-1 py-0.5 font-mono text-[8px] uppercase text-slate-200">
+                            {item.category}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Insert ${item.title} to timeline`}
+                            onClick={() => onInsertCatalogItem(item)}
+                            className="rounded bg-white/15 p-1 text-white hover:bg-cyan-500"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="mt-2">
+                          <p className="truncate text-[10px] font-semibold text-white">
+                            {item.title}
+                          </p>
+                          <p className="truncate font-mono text-[9px] text-slate-300">
+                            {item.durationSec}s • {item.subtitle}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
             </>
           ) : null}
 

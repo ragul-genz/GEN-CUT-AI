@@ -19,7 +19,7 @@ export const DEFAULT_TRACKS: TimelineTrack[] = [
     visible: true,
     locked: false,
     muted: false,
-    accentColor: "#4B4DFF",
+    accentColor: "#3B82F6",
   },
   {
     id: "trk-broll",
@@ -29,7 +29,7 @@ export const DEFAULT_TRACKS: TimelineTrack[] = [
     visible: true,
     locked: false,
     muted: false,
-    accentColor: "#6D3DFF",
+    accentColor: "#06B6D4",
   },
   {
     id: "trk-overlay",
@@ -39,7 +39,7 @@ export const DEFAULT_TRACKS: TimelineTrack[] = [
     visible: true,
     locked: false,
     muted: false,
-    accentColor: "#0EA5E9",
+    accentColor: "#8B5CF6",
   },
   {
     id: "trk-text",

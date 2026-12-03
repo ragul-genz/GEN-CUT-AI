@@ -163,18 +163,18 @@ const TimelineLanes = React.memo(function TimelineLanes({
                   style={{
                     left: `${leftPx}px`,
                     width: `${widthPx}px`,
-                    backgroundColor:
+                    background:
                       clip.kind === "main"
-                        ? "#1E3A5F"
+                        ? "linear-gradient(180deg, #2563EB 0%, #1D4ED8 100%)"
                         : clip.kind === "broll"
-                        ? "#164E63"
+                        ? "linear-gradient(180deg, #0891B2 0%, #0E7490 100%)"
                         : clip.kind === "voice" || clip.kind === "music" || clip.kind === "sfx"
-                        ? "#064E3B"
+                        ? "linear-gradient(180deg, #059669 0%, #047857 100%)"
                         : clip.kind === "captions" || clip.kind === "text"
-                        ? "#78350F"
-                        : `${track.accentColor}44`,
-                    borderLeftColor: track.accentColor,
-                    borderLeftWidth: "3px",
+                        ? "linear-gradient(180deg, #D97706 0%, #B45309 100%)"
+                        : `linear-gradient(180deg, ${track.accentColor}CC 0%, ${track.accentColor}88 100%)`,
+                    borderTopColor: track.accentColor,
+                    borderTopWidth: "2px",
                   }}
                 >
                   {/* Left Trim Handle */}
@@ -648,10 +648,10 @@ export function MultiTrackTimeline({
 
           {/* Vertical Playhead Line */}
           <div
-            className="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 bg-[#4B4DFF]"
+            className="pointer-events-none absolute top-0 bottom-0 z-30 w-0.5 bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.6)]"
             style={{ left: `${playheadSec * zoomPxPerSec}px` }}
           >
-            <div className=" -ml-1.5 h-3 w-3 rounded-b bg-[#4B4DFF]" />
+            <div className="-ml-1.5 h-3 w-3 rounded-b bg-cyan-400" />
           </div>
         </div>
       </div>
