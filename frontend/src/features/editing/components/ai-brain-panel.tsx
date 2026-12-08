@@ -24,6 +24,7 @@ import {
   type AiBrainJob,
 } from "@/services/ai-edit-brain.service";
 import { getMediaStreamUrl } from "@/services/timeline.service";
+import { probeLocalOllama, type LocalOllamaStatus } from "../ai-timeline-agent";
 import type { TimelineDocument } from "../types";
 
 interface AiBrainPanelProps {
@@ -48,6 +49,7 @@ export function AiBrainPanel({
   const { accessToken } = useAuth();
   const [commandInput, setCommandInput] = React.useState("");
   const [caps, setCaps] = React.useState<AiBrainCapabilities | null>(null);
+  const [localOllama, setLocalOllama] = React.useState<LocalOllamaStatus | null>(null);
   const [activeJobId, setActiveJobId] = React.useState<string | null>(null);
   const [activeJob, setActiveJob] = React.useState<AiBrainJob | null>(null);
   const [selectedOps, setSelectedOps] = React.useState<Set<string>>(new Set());
@@ -69,8 +71,17 @@ export function AiBrainPanel({
   }
 
   React.useEffect(() => {
-    if (!accessToken || accessToken === "dev-mock-token") return;
     let active = true;
+    if (!isPersisted || !accessToken || accessToken === "dev-mock-token") {
+      probeLocalOllama()
+        .then((status) => {
+          if (active) setLocalOllama(status);
+        })
+        .catch(() => {});
+      return () => {
+        active = false;
+      };
+    }
     aiEditBrainService
       .getCapabilities(accessToken)
       .then((res) => {
@@ -248,13 +259,27 @@ export function AiBrainPanel({
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 font-semibold text-white">
             <Brain className="h-3.5 w-3.5 text-indigo-400" />
-            Local Qwen Editing Brain
+            GEN CUT AI Copilot
           </span>
-          <Badge variant={caps?.ollama_connected && caps?.selected_text_model ? "success" : "warning"}>
-            {caps?.ollama_connected && caps?.selected_text_model ? caps.selected_text_model : "Offline / Missing"}
-          </Badge>
+          {!isPersisted || !accessToken || accessToken === "dev-mock-token" ? (
+            <Badge variant={localOllama?.connected && localOllama?.model ? "success" : "default"}>
+              {localOllama?.connected && localOllama?.model
+                ? `Ollama: ${localOllama.model}`
+                : "Smart Agent Ready"}
+            </Badge>
+          ) : (
+            <Badge variant={caps?.ollama_connected && caps?.selected_text_model ? "success" : "warning"}>
+              {caps?.ollama_connected && caps?.selected_text_model ? caps.selected_text_model : "Offline / Missing"}
+            </Badge>
+          )}
         </div>
-        <p className="text-slate-400">{caps?.detail ?? "Checking Ollama model & hardware availability..."}</p>
+        <p className="text-slate-400">
+          {!isPersisted || !accessToken || accessToken === "dev-mock-token"
+            ? localOllama?.connected && localOllama?.model
+              ? `Local LLM (${localOllama.model}) + multi-action NLE engine active. Tell me any edit in plain English or Tanglish.`
+              : "Built-in multi-action NLE agent active. Supports split, cut range, speed, zoom, color, audio, text, captions & 9:16."
+            : caps?.detail ?? "Checking Ollama model & hardware availability..."}
+        </p>
         {caps?.selected_vision_model ? (
           <p className="font-mono text-[9px] text-emerald-300">
             Vision Frame Model: {caps.selected_vision_model}
@@ -275,7 +300,13 @@ export function AiBrainPanel({
           aria-label="AI Editing Brain command"
           value={commandInput}
           onChange={(e) => setCommandInput(e.target.value)}
-          placeholder='Ask Qwen to edit, e.g. "Find best highlights." or "Create a 30-second short."'
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              void runBrainCommand(commandInput, "suggest");
+            }
+          }}
+          placeholder='Tell me how to edit, e.g. "split at 3s, 1.5x speed, 9:16 vertical, warm color"'
           className="w-full rounded-lg border border-slate-800 bg-[#0B0D14] p-2 text-xs text-white placeholder:text-slate-500 focus:border-[var(--brand-primary)] focus:outline-none"
         />
         <div className="grid grid-cols-3 gap-1.5">

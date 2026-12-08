@@ -52,7 +52,6 @@ import { MultiTrackTimeline } from "./multi-track-timeline";
 import { ProgramMonitor } from "./program-monitor";
 import { RightInspectorPanel, type RightPanelTab } from "./right-inspector-panel";
 import {
-  buildAssistantProposal,
   buildInitialTimeline,
   createClipDefaults,
   getSequenceDuration,
@@ -60,6 +59,7 @@ import {
   splitClipInDocument,
   trackIdForKind,
 } from "../timeline-utils";
+import { runSmartTimelineAgent } from "../ai-timeline-agent";
 import type {
   AssistantProposal,
   ExportQualityPreset,
@@ -776,9 +776,12 @@ export function TimelineWorkspace({ projectId }: { projectId: string }) {
   );
 
   function handleProposeAssistantCommand(command: string) {
-    const proposal = buildAssistantProposal(command, doc, selectedClipId, playheadSec, analysis);
-    setPendingProposal(proposal);
     setRightTab("assistant");
+    void runSmartTimelineAgent(command, doc, selectedClipId, playheadSec, analysis).then(
+      (proposal) => {
+        setPendingProposal(proposal);
+      }
+    );
   }
 
   function handleApplyProposal() {
