@@ -793,6 +793,47 @@ export function parseNaturalLanguageActions(
 }
 
 const LOCAL_OLLAMA_URL = "http://127.0.0.1:11434";
+const GEMINI_STORAGE_KEY = "gencut_gemini_api_key";
+const GROQ_STORAGE_KEY = "gencut_groq_api_key";
+
+export interface FreeAiKeys {
+  geminiKey: string;
+  groqKey: string;
+}
+
+export function getStoredAiKeys(): FreeAiKeys {
+  const envGemini = process.env.NEXT_PUBLIC_GEMINI_API_KEY?.trim() ?? "";
+  const envGroq = process.env.NEXT_PUBLIC_GROQ_API_KEY?.trim() ?? "";
+  if (typeof window === "undefined") {
+    return { geminiKey: envGemini, groqKey: envGroq };
+  }
+  try {
+    return {
+      geminiKey: window.localStorage.getItem(GEMINI_STORAGE_KEY)?.trim() || envGemini,
+      groqKey: window.localStorage.getItem(GROQ_STORAGE_KEY)?.trim() || envGroq,
+    };
+  } catch {
+    return { geminiKey: envGemini, groqKey: envGroq };
+  }
+}
+
+export function saveStoredAiKeys(keys: Partial<FreeAiKeys>): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (keys.geminiKey !== undefined) {
+      const v = keys.geminiKey.trim();
+      if (v) window.localStorage.setItem(GEMINI_STORAGE_KEY, v);
+      else window.localStorage.removeItem(GEMINI_STORAGE_KEY);
+    }
+    if (keys.groqKey !== undefined) {
+      const v = keys.groqKey.trim();
+      if (v) window.localStorage.setItem(GROQ_STORAGE_KEY, v);
+      else window.localStorage.removeItem(GROQ_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 export async function probeLocalOllama(): Promise<LocalOllamaStatus> {
   try {
@@ -814,44 +855,34 @@ export async function probeLocalOllama(): Promise<LocalOllamaStatus> {
   }
 }
 
-/**
- * Calls local Ollama directly (for Desktop / Local mode) to translate ANY natural-language
- * or Tanglish instruction into exact AtomicEditActions, falling back cleanly to the multi-clause parser.
- */
-export async function runSmartTimelineAgent(
-  rawCommand: string,
+function buildAgentPrompts(
+  cmd: string,
   doc: TimelineDocument,
   selectedClipId: string | null,
   playheadSec: number,
   analysis: ProjectAnalysisReport | null
-): Promise<AssistantProposal & { usedOllama: boolean; modelName: string | null }> {
-  const cmd = rawCommand.trim();
-  const idSeed = `${cmd.length}_${Math.round(playheadSec * 10)}_${Date.now() % 10000}`;
+): { systemPrompt: string; userPayload: string } {
+  const compactTimeline = {
+    aspectRatio: doc.settings.aspectRatio,
+    playheadSec: round2(playheadSec),
+    selectedClipId,
+    clips: doc.clips.slice(0, 24).map((c) => ({
+      id: c.id,
+      kind: c.kind,
+      title: c.title,
+      startSec: c.startSec,
+      durationSec: c.durationSec,
+      speed: c.speed,
+      scale: c.scale,
+      volume: c.volume,
+      lutPreset: c.color.lutPreset,
+    })),
+    detectedSilences: (analysis?.raw_analysis?.silence_detection?.windows ?? []).slice(0, 12),
+    transcriptCount: analysis?.raw_analysis?.speech_recognition?.segments?.length ?? 0,
+  };
 
-  const ollama = await probeLocalOllama();
-  if (ollama.connected && ollama.model) {
-    try {
-      const compactTimeline = {
-        aspectRatio: doc.settings.aspectRatio,
-        playheadSec: round2(playheadSec),
-        selectedClipId,
-        clips: doc.clips.slice(0, 24).map((c) => ({
-          id: c.id,
-          kind: c.kind,
-          title: c.title,
-          startSec: c.startSec,
-          durationSec: c.durationSec,
-          speed: c.speed,
-          scale: c.scale,
-          volume: c.volume,
-          lutPreset: c.color.lutPreset,
-        })),
-        detectedSilences: (analysis?.raw_analysis?.silence_detection?.windows ?? []).slice(0, 12),
-        transcriptCount: analysis?.raw_analysis?.speech_recognition?.segments?.length ?? 0,
-      };
-
-      const systemPrompt = `You are GEN CUT AI's expert Video Editing Agent. Convert the user's editing request (English or Tanglish) into exact JSON timeline actions.
-Return ONLY JSON: {"summary": "...", "actions": [...]}
+  const systemPrompt = `You are GEN CUT AI's expert Video Editing Agent. Understand ANY user request in English, Tamil, or Tanglish ("cut pannu", "fast ah podu", "warm look vachu 9:16 maathu", etc.) and convert it into exact JSON timeline actions.
+Return ONLY valid JSON: {"summary": "concise human-friendly explanation", "actions": [...]}
 
 Allowed action objects:
 - {"type":"split_clip","targetClipId":"optional","atSec":number}
@@ -871,6 +902,166 @@ Allowed action objects:
 - {"type":"remove_silences"}
 - {"type":"pro_clean_edit"}`;
 
+  return {
+    systemPrompt,
+    userPayload: JSON.stringify({ command: cmd, timeline: compactTimeline }),
+  };
+}
+
+function tryBuildProposalFromAiJson(
+  rawJson: string,
+  cmd: string,
+  idSeed: string,
+  doc: TimelineDocument,
+  selectedClipId: string | null,
+  playheadSec: number,
+  analysis: ProjectAnalysisReport | null,
+  modelName: string
+): (AssistantProposal & { usedOllama: boolean; modelName: string | null }) | null {
+  try {
+    const cleaned = rawJson.replace(/^```json\s*/i, "").replace(/```$/i, "").trim();
+    const parsed = JSON.parse(cleaned) as {
+      summary?: string;
+      actions?: AtomicEditAction[];
+    };
+    if (!Array.isArray(parsed.actions) || parsed.actions.length === 0) return null;
+    const exec = executeAtomicActions(doc, parsed.actions, selectedClipId, playheadSec, analysis);
+    if (exec.changes.length === 0) return null;
+    return {
+      id: `prop-${idSeed}`,
+      command: cmd,
+      summary: parsed.summary || exec.changes[0],
+      destructive: exec.destructive,
+      changes: exec.changes,
+      targetDescription: exec.targetDescription,
+      nextDocument: exec.nextDocument,
+      usedOllama: true,
+      modelName,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function callGeminiFreePlanner(
+  apiKey: string,
+  systemPrompt: string,
+  userPayload: string
+): Promise<string | null> {
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userPayload }] }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: "application/json",
+        },
+      }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    return data.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+async function callGroqFreePlanner(
+  apiKey: string,
+  systemPrompt: string,
+  userPayload: string
+): Promise<string | null> {
+  try {
+    const resp = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(18000),
+      body: JSON.stringify({
+        model: "llama-3.3-70b-versatile",
+        temperature: 0.1,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPayload },
+        ],
+      }),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return data.choices?.[0]?.message?.content?.trim() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Calls Free Cloud AI (Google Gemini / Groq) or Local Ollama to translate ANY natural-language
+ * or Tanglish instruction into exact AtomicEditActions, falling back cleanly to the multi-clause parser.
+ */
+export async function runSmartTimelineAgent(
+  rawCommand: string,
+  doc: TimelineDocument,
+  selectedClipId: string | null,
+  playheadSec: number,
+  analysis: ProjectAnalysisReport | null
+): Promise<AssistantProposal & { usedOllama: boolean; modelName: string | null }> {
+  const cmd = rawCommand.trim();
+  const idSeed = `${cmd.length}_${Math.round(playheadSec * 10)}_${Date.now() % 10000}`;
+  const { systemPrompt, userPayload } = buildAgentPrompts(cmd, doc, selectedClipId, playheadSec, analysis);
+  const { geminiKey, groqKey } = getStoredAiKeys();
+
+  // 1. Try Google Gemini Free Tier if configured
+  if (geminiKey) {
+    const raw = await callGeminiFreePlanner(geminiKey, systemPrompt, userPayload);
+    if (raw) {
+      const built = tryBuildProposalFromAiJson(
+        raw,
+        cmd,
+        idSeed,
+        doc,
+        selectedClipId,
+        playheadSec,
+        analysis,
+        "gemini-2.5-flash"
+      );
+      if (built) return built;
+    }
+  }
+
+  // 2. Try Groq Free Tier if configured
+  if (groqKey) {
+    const raw = await callGroqFreePlanner(groqKey, systemPrompt, userPayload);
+    if (raw) {
+      const built = tryBuildProposalFromAiJson(
+        raw,
+        cmd,
+        idSeed,
+        doc,
+        selectedClipId,
+        playheadSec,
+        analysis,
+        "groq:llama-3.3-70b"
+      );
+      if (built) return built;
+    }
+  }
+
+  // 3. Try Local Ollama if running on the user's PC
+  const ollama = await probeLocalOllama();
+  if (ollama.connected && ollama.model) {
+    try {
       const resp = await fetch(`${LOCAL_OLLAMA_URL}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -882,10 +1073,7 @@ Allowed action objects:
           options: { temperature: 0.1, num_ctx: 4096 },
           messages: [
             { role: "system", content: systemPrompt },
-            {
-              role: "user",
-              content: JSON.stringify({ command: cmd, timeline: compactTimeline }),
-            },
+            { role: "user", content: userPayload },
           ],
         }),
       });
@@ -893,26 +1081,17 @@ Allowed action objects:
       if (resp.ok) {
         const body = (await resp.json()) as { message?: { content?: string } };
         const rawJson = String(body.message?.content ?? "").trim();
-        const parsed = JSON.parse(rawJson) as {
-          summary?: string;
-          actions?: AtomicEditAction[];
-        };
-        if (Array.isArray(parsed.actions) && parsed.actions.length > 0) {
-          const exec = executeAtomicActions(doc, parsed.actions, selectedClipId, playheadSec, analysis);
-          if (exec.changes.length > 0) {
-            return {
-              id: `prop-${idSeed}`,
-              command: cmd,
-              summary: parsed.summary || exec.changes[0],
-              destructive: exec.destructive,
-              changes: exec.changes,
-              targetDescription: exec.targetDescription,
-              nextDocument: exec.nextDocument,
-              usedOllama: true,
-              modelName: ollama.model,
-            };
-          }
-        }
+        const built = tryBuildProposalFromAiJson(
+          rawJson,
+          cmd,
+          idSeed,
+          doc,
+          selectedClipId,
+          playheadSec,
+          analysis,
+          ollama.model
+        );
+        if (built) return built;
       }
     } catch {
       // Fall through seamlessly to deterministic multi-clause parser

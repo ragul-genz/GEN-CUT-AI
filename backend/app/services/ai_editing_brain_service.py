@@ -56,17 +56,26 @@ def inspect_capabilities_sync() -> dict[str, Any]:
             tags_resp = client.get(f"{base_url}/api/tags")
             ver_resp = client.get(f"{base_url}/api/version")
         if tags_resp.status_code != 200:
+            cloud_model = (
+                f"gemini:{settings.GEMINI_MODEL}"
+                if settings.GEMINI_API_KEY.strip()
+                else (f"groq:{settings.GROQ_MODEL}" if settings.GROQ_API_KEY.strip() else None)
+            )
             return {
-                "ollama_connected": False,
+                "ollama_connected": bool(cloud_model),
                 "base_url": base_url,
                 "ollama_version": None,
-                "installed_models": [],
-                "selected_text_model": None,
+                "installed_models": [cloud_model] if cloud_model else [],
+                "selected_text_model": cloud_model,
                 "selected_vision_model": None,
                 "configured_text_model": target_text,
                 "configured_vision_model": target_vision,
                 "hardware": {"cpu_cores": cpu_cores, "container_ram_gb": ram_gb},
-                "detail": f"Ollama returned HTTP {tags_resp.status_code}.",
+                "detail": (
+                    f"Cloud Free AI Brain active ({cloud_model})."
+                    if cloud_model
+                    else f"Ollama returned HTTP {tags_resp.status_code}."
+                ),
             }
         models = [
             str(m.get("name", ""))
@@ -75,19 +84,28 @@ def inspect_capabilities_sync() -> dict[str, Any]:
         ]
         version = ver_resp.json().get("version") if ver_resp.status_code == 200 else None
     except Exception as exc:
+        cloud_model = (
+            f"gemini:{settings.GEMINI_MODEL}"
+            if settings.GEMINI_API_KEY.strip()
+            else (f"groq:{settings.GROQ_MODEL}" if settings.GROQ_API_KEY.strip() else None)
+        )
         return {
-            "ollama_connected": False,
+            "ollama_connected": bool(cloud_model),
             "base_url": base_url,
             "ollama_version": None,
-            "installed_models": [],
-            "selected_text_model": None,
+            "installed_models": [cloud_model] if cloud_model else [],
+            "selected_text_model": cloud_model,
             "selected_vision_model": None,
             "configured_text_model": target_text,
             "configured_vision_model": target_vision,
             "hardware": {"cpu_cores": cpu_cores, "container_ram_gb": ram_gb},
             "detail": (
-                f"Ollama unreachable at {base_url} ({exc}). "
-                f"Start Ollama and pull {target_text}."
+                f"Cloud Free AI Brain active ({cloud_model})."
+                if cloud_model
+                else (
+                    f"Ollama unreachable at {base_url} ({exc}). "
+                    f"Start Ollama and pull {target_text}, or set GEMINI_API_KEY / GROQ_API_KEY."
+                )
             ),
         }
 
@@ -424,22 +442,60 @@ class AiEditingBrainService:
 
         last_err = ""
         for attempt in range(2):
-            with httpx.Client(timeout=settings.OLLAMA_TIMEOUT_SECONDS) as client:
-                resp = client.post(
-                    f"{base_url}/api/chat",
-                    json={
-                        "model": text_model,
-                        "stream": False,
-                        "format": "json",
-                        "options": {"temperature": 0.15, "num_ctx": 4096},
-                        "messages": messages,
-                    },
-                )
-            if resp.status_code != 200:
-                raise LocalModelUnavailableError(
-                    f"Ollama returned HTTP {resp.status_code}: {resp.text[:250]}"
-                )
-            raw_content = str(resp.json().get("message", {}).get("content", "")).strip()
+            raw_content = ""
+            if text_model.startswith("gemini:") or (settings.GEMINI_API_KEY.strip() and not text_model):
+                gem_key = settings.GEMINI_API_KEY.strip()
+                gem_model = settings.GEMINI_MODEL.strip() or "gemini-2.5-flash"
+                gem_url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent?key={gem_key}"
+                convo = "\n\n".join(f"[{m['role'].upper()}]\n{m['content']}" for m in messages[1:])
+                with httpx.Client(timeout=60.0) as client:
+                    resp = client.post(
+                        gem_url,
+                        json={
+                            "systemInstruction": {"parts": [{"text": system_prompt}]},
+                            "contents": [{"role": "user", "parts": [{"text": convo}]}],
+                            "generationConfig": {"temperature": 0.15, "responseMimeType": "application/json"},
+                        },
+                    )
+                if resp.status_code != 200:
+                    raise LocalModelUnavailableError(f"Gemini returned HTTP {resp.status_code}: {resp.text[:250]}")
+                raw_content = str(
+                    resp.json().get("candidates", [{}])[0].get("content", {}).get("parts", [{}])[0].get("text", "")
+                ).strip()
+            elif text_model.startswith("groq:") or (settings.GROQ_API_KEY.strip() and not text_model):
+                groq_key = settings.GROQ_API_KEY.strip()
+                groq_model = settings.GROQ_MODEL.strip() or "llama-3.3-70b-versatile"
+                with httpx.Client(timeout=45.0) as client:
+                    resp = client.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {groq_key}"},
+                        json={
+                            "model": groq_model,
+                            "temperature": 0.15,
+                            "response_format": {"type": "json_object"},
+                            "messages": messages,
+                        },
+                    )
+                if resp.status_code != 200:
+                    raise LocalModelUnavailableError(f"Groq returned HTTP {resp.status_code}: {resp.text[:250]}")
+                raw_content = str(resp.json().get("choices", [{}])[0].get("message", {}).get("content", "")).strip()
+            else:
+                with httpx.Client(timeout=settings.OLLAMA_TIMEOUT_SECONDS) as client:
+                    resp = client.post(
+                        f"{base_url}/api/chat",
+                        json={
+                            "model": text_model,
+                            "stream": False,
+                            "format": "json",
+                            "options": {"temperature": 0.15, "num_ctx": 4096},
+                            "messages": messages,
+                        },
+                    )
+                if resp.status_code != 200:
+                    raise LocalModelUnavailableError(
+                        f"Ollama returned HTTP {resp.status_code}: {resp.text[:250]}"
+                    )
+                raw_content = str(resp.json().get("message", {}).get("content", "")).strip()
             try:
                 return validate_and_parse_ai_json(raw_content, duration_seconds=dur)
             except InvalidAIOutputError as exc:

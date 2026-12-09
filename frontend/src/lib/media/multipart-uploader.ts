@@ -3,7 +3,7 @@ import { apiClient } from "@/services/api-client";
 import { API_ENDPOINTS } from "@/services/endpoints";
 import type { ProbedMediaMetadata } from "@/services/uploads.service";
 
-export const MAX_VIDEO_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+export const MAX_VIDEO_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 export const DEFAULT_CHUNK_SIZE_BYTES = 16 * 1024 * 1024; // 16 MB
 export const DEFAULT_CONCURRENCY = 3;
 

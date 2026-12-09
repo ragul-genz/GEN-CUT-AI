@@ -7,6 +7,7 @@ import {
   Check,
   Crop,
   Film,
+  KeyRound,
   Music,
   RotateCcw,
   Send,
@@ -24,7 +25,12 @@ import {
   type AiBrainJob,
 } from "@/services/ai-edit-brain.service";
 import { getMediaStreamUrl } from "@/services/timeline.service";
-import { probeLocalOllama, type LocalOllamaStatus } from "../ai-timeline-agent";
+import {
+  getStoredAiKeys,
+  probeLocalOllama,
+  saveStoredAiKeys,
+  type LocalOllamaStatus,
+} from "../ai-timeline-agent";
 import type { TimelineDocument } from "../types";
 
 interface AiBrainPanelProps {
@@ -50,6 +56,10 @@ export function AiBrainPanel({
   const [commandInput, setCommandInput] = React.useState("");
   const [caps, setCaps] = React.useState<AiBrainCapabilities | null>(null);
   const [localOllama, setLocalOllama] = React.useState<LocalOllamaStatus | null>(null);
+  const [showApiSetup, setShowApiSetup] = React.useState(false);
+  const [geminiKeyInput, setGeminiKeyInput] = React.useState(() => getStoredAiKeys().geminiKey);
+  const [groqKeyInput, setGroqKeyInput] = React.useState(() => getStoredAiKeys().groqKey);
+  const [keysSavedTick, setKeysSavedTick] = React.useState(false);
   const [activeJobId, setActiveJobId] = React.useState<string | null>(null);
   const [activeJob, setActiveJob] = React.useState<AiBrainJob | null>(null);
   const [selectedOps, setSelectedOps] = React.useState<Set<string>>(new Set());
@@ -255,31 +265,90 @@ export function AiBrainPanel({
   return (
     <div className="space-y-3 text-xs">
       {/* Hardware & Local Ollama Model Readiness */}
-      <div className="rounded-lg border border-slate-800 bg-[#0B0D14] p-2.5 text-[10px] space-y-1">
+      <div className="rounded-lg border border-slate-800 bg-[#0B0D14] p-2.5 text-[10px] space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5 font-semibold text-white">
             <Brain className="h-3.5 w-3.5 text-indigo-400" />
             GEN CUT AI Copilot
           </span>
-          {!isPersisted || !accessToken || accessToken === "dev-mock-token" ? (
-            <Badge variant={localOllama?.connected && localOllama?.model ? "success" : "default"}>
-              {localOllama?.connected && localOllama?.model
-                ? `Ollama: ${localOllama.model}`
-                : "Smart Agent Ready"}
-            </Badge>
-          ) : (
-            <Badge variant={caps?.ollama_connected && caps?.selected_text_model ? "success" : "warning"}>
-              {caps?.ollama_connected && caps?.selected_text_model ? caps.selected_text_model : "Offline / Missing"}
-            </Badge>
-          )}
+          <div className="flex items-center gap-1.5">
+            {!isPersisted || !accessToken || accessToken === "dev-mock-token" ? (
+              <Badge
+                variant={
+                  geminiKeyInput.trim() || groqKeyInput.trim() || (localOllama?.connected && localOllama?.model)
+                    ? "success"
+                    : "default"
+                }
+              >
+                {geminiKeyInput.trim()
+                  ? "Gemini Free"
+                  : groqKeyInput.trim()
+                    ? "Groq Free"
+                    : localOllama?.connected && localOllama?.model
+                      ? `Ollama: ${localOllama.model}`
+                      : "Smart Agent Ready"}
+              </Badge>
+            ) : (
+              <Badge variant={caps?.ollama_connected && caps?.selected_text_model ? "success" : "warning"}>
+                {caps?.ollama_connected && caps?.selected_text_model ? caps.selected_text_model : "Offline / Missing"}
+              </Badge>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowApiSetup((s) => !s)}
+              title="Configure Free Gemini / Groq API Keys"
+              className="inline-flex h-5 w-5 items-center justify-center rounded border border-slate-800 bg-[#141824] text-slate-300 hover:border-indigo-500 hover:text-white"
+            >
+              <KeyRound className="h-3 w-3" />
+            </button>
+          </div>
         </div>
         <p className="text-slate-400">
           {!isPersisted || !accessToken || accessToken === "dev-mock-token"
-            ? localOllama?.connected && localOllama?.model
-              ? `Local LLM (${localOllama.model}) + multi-action NLE engine active. Tell me any edit in plain English or Tanglish.`
-              : "Built-in multi-action NLE agent active. Supports split, cut range, speed, zoom, color, audio, text, captions & 9:16."
+            ? geminiKeyInput.trim()
+              ? "Google Gemini Free API active — understands English, Tamil & Tanglish editing requests."
+              : groqKeyInput.trim()
+                ? "Groq Llama 3.3 70B Free API active — ultra-fast natural language editing."
+                : localOllama?.connected && localOllama?.model
+                  ? `Local LLM (${localOllama.model}) + multi-action NLE engine active.`
+                  : "Built-in NLE agent active. Click the key icon to add a FREE Gemini or Groq API key for full AI understanding."
             : caps?.detail ?? "Checking Ollama model & hardware availability..."}
         </p>
+        {showApiSetup ? (
+          <div className="mt-1.5 space-y-1.5 rounded border border-slate-800 bg-[#111522] p-2">
+            <p className="font-semibold text-slate-200">Free Cloud AI Keys (Saved Locally)</p>
+            <input
+              type="password"
+              value={geminiKeyInput}
+              onChange={(e) => setGeminiKeyInput(e.target.value)}
+              placeholder="Gemini API Key (Free at aistudio.google.com)"
+              className="w-full rounded border border-slate-700 bg-[#0B0D14] px-2 py-1 text-[10px] text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
+            <input
+              type="password"
+              value={groqKeyInput}
+              onChange={(e) => setGroqKeyInput(e.target.value)}
+              placeholder="Groq API Key (Free at console.groq.com)"
+              className="w-full rounded border border-slate-700 bg-[#0B0D14] px-2 py-1 text-[10px] text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="gradient"
+                className="h-6 px-2.5 text-[10px]"
+                onClick={() => {
+                  saveStoredAiKeys({ geminiKey: geminiKeyInput, groqKey: groqKeyInput });
+                  setKeysSavedTick(true);
+                  setTimeout(() => setKeysSavedTick(false), 2000);
+                }}
+              >
+                {keysSavedTick ? "Saved!" : "Save Free Keys"}
+              </Button>
+              <span className="text-[9px] text-slate-500">100% private in browser/app</span>
+            </div>
+          </div>
+        ) : null}
         {caps?.selected_vision_model ? (
           <p className="font-mono text-[9px] text-emerald-300">
             Vision Frame Model: {caps.selected_vision_model}

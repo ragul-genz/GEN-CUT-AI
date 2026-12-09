@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     R2_SECRET_ACCESS_KEY: str = ""
     R2_BUCKET_NAME: str = ""
     UPLOAD_CHUNK_SIZE_BYTES: int = 16 * 1024 * 1024  # 16 MB
-    MAX_UPLOAD_BYTES: int = 2 * 1024 * 1024 * 1024  # 2 GB
+    MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024 * 1024  # 10 GB
 
     FFMPEG_BINARY: str = "ffmpeg"
     FFPROBE_BINARY: str = "ffprobe"
@@ -57,6 +57,10 @@ class Settings(BaseSettings):
     OLLAMA_MODEL: str = "qwen2.5:7b"
     OLLAMA_VISION_MODEL: str = "qwen3-vl:4b"
     OLLAMA_TIMEOUT_SECONDS: float = 120.0
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "llama-3.3-70b-versatile"
     OPENAI_API_KEY: str = ""
     OPENAI_STT_MODEL: str = "whisper-1"
     STT_PROVIDER: str = "auto"  # auto | openai | faster_whisper | none

@@ -7,7 +7,7 @@ export const ALLOWED_VIDEO_EXTENSIONS = [
   ".m4v",
 ] as const;
 
-export const MAX_VIDEO_SIZE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+export const MAX_VIDEO_SIZE_BYTES = 10 * 1024 * 1024 * 1024; // 10 GB
 
 export interface ClientVideoMetadata {
   durationSeconds: number;
@@ -40,7 +40,7 @@ export function validateVideoFile(
     return `"${file.name}" is empty (0 bytes).`;
   }
   if (file.size > MAX_VIDEO_SIZE_BYTES) {
-    return `"${file.name}" exceeds the 2 GB maximum file size.`;
+    return `"${file.name}" exceeds the 10 GB maximum file size.`;
   }
 
   const lower = file.name.toLowerCase();
